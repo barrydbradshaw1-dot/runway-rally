@@ -1,6 +1,6 @@
 # Store listing copy (Amazon Appstore, reusable for other stores)
 
-Audience: students in grades 6 to 8 (ages 11 to 14). Includes children under 13.
+Audience: students in grades 6 to 8 (ages 11 to 14), with grade 3 to 5 foundation skills included for catch-up. Includes children under 13.
 
 ## Title
 Runway Rally: Math Practice
@@ -11,7 +11,7 @@ Solve math commissions, earn fashion pieces, and style your own designer. Grade 
 ## Long description
 Runway Rally turns math practice into a design studio. Students pick a themed commission, solve problems with layered hints and retries, and earn new pieces to wear on their own designer.
 
-- Adaptive practice aligned to Georgia's grade 6-8 math standards
+- Adaptive practice aligned to Georgia's grade 6-8 math standards, with grade 3-5 foundation skills included for students who need catch-up
 - Built-in prerequisite repair: after repeated misses, it steps back to earlier skills so gaps get filled
 - A short skills check places each student at the right starting point
 - Worked examples, mistake-specific feedback, and spaced review

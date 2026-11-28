@@ -155,7 +155,7 @@ export const assignmentBrief = (a) => ({ id: a.id, title: a.title, count: a.prob
 // ---------- reading a photo ----------
 const SKILL_LIST = SKILL_IDS.map((id) => `${id}: ${SKILLS[id].name} (grade ${SKILLS[id].grade})`).join('\n');
 
-export const READ_INSTRUCTIONS = `You read a photo of a blank math assignment for students in grades 6 to 8, so a teacher can turn it into practice in a math game. The teacher will check everything you return before students see it.
+export const READ_INSTRUCTIONS = `You read a photo of a blank math assignment for students in grades 6 to 8 (including grade 3 to 5 foundation skills for catch-up), so a teacher can turn it into practice in a math game. The teacher will check everything you return before students see it.
 
 Return only problems whose answer is a single number: a whole number, a decimal, or a fraction. For each one:
 - prompt: the problem as plain text a student can read on a phone. Keep every number exactly as printed. Write fractions with / and powers with ^. If the problem needs a picture or table to make sense, describe what it shows in words; if that is not possible, skip the problem.
