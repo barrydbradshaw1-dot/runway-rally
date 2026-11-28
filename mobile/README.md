@@ -31,6 +31,18 @@ That copies the game into the app and opens Android Studio. Press Run to try it 
 
 The project targets Android 16 (API 36), which Google Play requires for new apps from August 31, 2026.
 
+## Amazon Appstore (Fire tablets)
+
+Amazon no longer accepts web app submissions, only Android APKs, and its Appstore now runs only on Fire tablets and Fire TV. The Android app above is the one to submit: the game ships inside it and nothing depends on Google Play Services (the Google Services plugin only applies if `google-services.json` exists).
+
+1. Build as in the Android section, then **Build > Generate Signed Bundle / APK**, choose **APK**, and sign it with your release key.
+2. Raise `versionCode` and `versionName` in `android/app/build.gradle` for every upload.
+3. Test on a real Fire tablet (Amazon requires it): `adb install app-release.apk`.
+4. In the Amazon Developer Console choose **Add New App > Android**, upload the APK, add the privacy policy URL (`RR_PRIVACY_URL`), and set the content rating for a kids' app.
+5. In the review notes give the code of an "App Review" class made in the teacher console, and keep the server running during review.
+
+`minSdkVersion` is 24 (Android 7), which excludes the oldest Fire tablets.
+
 ## iPhone (needs a Mac)
 
 Needs a Mac with Xcode (the version App Store Connect currently requires).
