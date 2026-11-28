@@ -331,7 +331,7 @@ export function buildPitch({ st, district, school = null, price = '', sender = {
     const names = cov.byGrade[g].map((s) => (georgia && s.georgia.length ? `${s.name} (${s.georgia.join(', ')})` : ccssState && s.ccss.length ? `${s.name} (${s.ccss.join(', ')})` : s.name));
     p.push(`- Grade ${g}: ${names.join('; ')}.`);
   }
-  p.push(`- Catch-up: ${cov.foundations} grade 3 to 5 skills (multiplying, dividing, fractions and decimals) for students who are behind.`);
+  p.push(`- Catch-up: ${cov.foundations} earlier foundation skills (multiplying, dividing, fractions and decimals) for students who are behind.`);
   p.push("- Teacher homework: a teacher's own assignment can become practice by uploading a photo of it.");
   if (st.note) p.push(`Note: ${st.note}`);
   p.push('');
