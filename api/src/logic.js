@@ -111,6 +111,7 @@ export function normalizeStudent(s) {
   s.streak ??= { count: 0, lastDay: null };
   s.look = cleanLook(s.look, { owned: s.unlocks });
   s.lookSet ??= false;
+  s.world ??= null; // the game world the student picked (web/worlds.js); null follows the class
   // Collectible cards from the first version become the matching pieces, kept in the wardrobe.
   if (Array.isArray(s.cards)) {
     for (const c of s.cards) if (CARD_ITEMS[c] && !s.unlocks.includes(CARD_ITEMS[c])) s.unlocks.push(CARD_ITEMS[c]);
@@ -147,11 +148,15 @@ export function publicStudent(s) {
   };
 }
 
+// The wording problems are written in: the area's (jewelry, fabric, runway), or the job site's in the
+// Build Crew world. The area itself still steers what the student likes, whatever the world.
+const wordingOf = (c) => (c.world === 'build' ? 'build' : c.theme);
+
 function themeToArea(theme) {
   return { jewelry: 'jewelry_bench', fabric: 'pattern_table', runway: 'runway' }[theme];
 }
 
-export function startCommission(student, { theme, rng, now = Date.now(), es = false }) {
+export function startCommission(student, { theme, rng, now = Date.now(), es = false, world = null }) {
   applyFade(student, now);
   if (theme) recordInterest(student.interest, themeToArea(theme), 2); // an explicit choice is a strong signal
   const chosenTheme = theme || chooseTheme(student.interest, rng);
@@ -168,9 +173,10 @@ export function startCommission(student, { theme, rng, now = Date.now(), es = fa
     correct: 0,
     repair,
     startMastery: { ...student.mastery },
+    ...(world === 'build' ? { world } : {}),
   };
   if (repair) student.wrongStreak[skill] = 0;
-  return { story: storyFor(skill), repair, ...(es ? { storyEs: storyForEs(skill) } : {}) };
+  return { story: storyFor(skill, world), repair, ...(es ? { storyEs: storyForEs(skill, world) } : {}) };
 }
 
 // A commission made from the teacher's own assignment (see homework.js). The problems are copied into
@@ -268,16 +274,16 @@ export function nextTask(student, rng, { now = Date.now(), es = false } = {}) {
   let level = chooseLevel(student, skill);
   if ((student.wrongStreak[skill] || 0) >= 3) level = 1; // no prerequisite to fall back on
   if (likeIt) level = Math.min(level, likeIt.level);
-  let t = makeTask(skill, level, c.theme, rng, { es });
+  let t = makeTask(skill, level, wordingOf(c), rng, { es });
   const key = `${skill}:${t.level}`;
   let example = null;
   if (!student.examplesSeen.includes(key)) {
-    example = makeExample(skill, t.level, c.theme, rng, { es });
+    example = makeExample(skill, t.level, wordingOf(c), rng, { es });
     student.examplesSeen.push(key);
   }
   // Never ask the question she just did, or the one just solved for her in the example.
   for (let i = 0; i < 10 && (t.prompt === c.lastPrompt || t.prompt === example?.prompt); i++) {
-    t = makeTask(skill, level, c.theme, rng, { es });
+    t = makeTask(skill, level, wordingOf(c), rng, { es });
   }
   c.lastPrompt = t.prompt;
   const task = {
@@ -491,8 +497,9 @@ export function applyAnswer(student, task, raw, rng, { now = Date.now(), tz = 0 
       result.reward = null;
       result.effortThread = 3;
       student.thread += 3;
-      result.rewardHint = 'Get 3 right in a commission, or keep improving a skill, to earn a new piece to wear.';
-      if (result.es) result.es.rewardHint = 'Acierta 3 en un encargo, o sigue mejorando una habilidad, para ganar una pieza nueva.';
+      const build = c.world === 'build';
+      result.rewardHint = build ? 'Get 3 right in a job, or keep improving a skill, to earn new gear.' : 'Get 3 right in a commission, or keep improving a skill, to earn a new piece to wear.';
+      if (result.es) result.es.rewardHint = build ? 'Acierta 3 en un trabajo, o sigue mejorando una habilidad, para ganar equipo nuevo.' : 'Acierta 3 en un encargo, o sigue mejorando una habilidad, para ganar una pieza nueva.';
     }
     result.repaired = Boolean(c.repair);
     if (!today.wrapShown && (today.commissions >= SESSION_COMMISSIONS || today.seconds >= SESSION_SECONDS)) {
@@ -536,12 +543,13 @@ function nextProbe(student) {
 }
 
 // Returns a stored task for the next probe, or null when the check is finished.
-export function placementTask(student, rng, { es = false } = {}) {
+export function placementTask(student, rng, { es = false, world = null } = {}) {
   const p = student.placement;
   if (!p || p.status !== 'active') return null;
   const skill = nextProbe(student);
   if (!skill || p.asked >= PLACEMENT_MAX) return null;
-  const t = makeTask(skill, 2, chooseTheme(student.interest, rng), rng, { es });
+  const area = chooseTheme(student.interest, rng);
+  const t = makeTask(skill, 2, world === 'build' ? 'build' : area, rng, { es });
   const task = { id: randomUUID(), studentId: student.id, ...t, placement: true, placementNumber: p.asked + 1, attempts: 0, hintLevel: 0, answered: false };
   p.taskId = task.id;
   return task;

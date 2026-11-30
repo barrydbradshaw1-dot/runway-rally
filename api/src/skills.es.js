@@ -49,6 +49,47 @@ export const STORIES_ES = {
   volume_curved: 'Latas redondas, conos y esferas necesitan la cantidad justa de espacio.',
 };
 
+// Build Crew (world 'build') stories.
+export const STORIES_ES_BUILD = {
+  mult_facts: 'Un cliente pidió cobertizos iguales, y cada cobertizo lleva las mismas partes.',
+  div_facts: 'Llegó un camión lleno de materiales y hay que repartirlo en partes iguales entre el equipo.',
+  frac_equiv: 'Dos cintas métricas escriben la misma medida de maneras distintas.',
+  frac_simplify: 'La lista de cortes está desordenada. Escribe los números lo más simple posible.',
+  decimals: 'El mostrador de la ferretería necesita a alguien con cuidado.',
+  frac_part: 'El equipo necesita cortes exactos para que cada tabla quede bien.',
+  frac_add: 'El equipo de pintura está mezclando colores para una pared nueva.',
+  frac_add_unlike: 'Dos tubos se midieron con reglas distintas. Júntalos.',
+  frac_mult: 'Solo se necesita una parte de la madera que sobró. ¿Cuánto es?',
+  ratio: 'El concreto se tiene que mezclar con el equilibrio justo.',
+  unit_rate: 'Dos madererías, dos precios. Calcula cuánto cuesta uno.',
+  fdp_convert: 'Los letreros de oferta, las tablas de avance y los pedidos escriben los números de formas distintas.',
+  percent_of: 'El capataz lleva la cuenta de qué parte de cada trabajo está terminada.',
+  percent: 'La ferretería está planeando su gran oferta.',
+  int_add: 'La obra está en las montañas, donde hace frío muy rápido.',
+  int_mult: 'El presupuesto de la obra sube y baja. Lleva la cuenta de los cambios.',
+  expr_eval: 'Cada contratista tiene una fórmula de precios. Pon los números.',
+  eq_one_step: 'A una nota de entrega se le perdió un número. Trabaja al revés para encontrarlo.',
+  eq_two_step: 'A una factura se le perdió un número. Deshaz los pasos para encontrarlo.',
+  frac_div: 'Hay poco material. ¿Cuántas piezas puedes cortar?',
+  dec_mult_div: 'El mostrador de materiales maneja precios, cuentas divididas y cable por yarda.',
+  inequalities: 'Presupuestos y metas: encuentra el límite que no debes pasar, o que debes superar.',
+  expr_equiv: 'Las órdenes de trabajo están desordenadas. Ordena las fórmulas sin cambiar lo que significan.',
+  proportion: 'Los planos están a escala. Encuentra las medidas reales.',
+  area_volume: 'Cada piso necesita la cantidad justa de azulejos, y cada caja el tamaño justo.',
+  circles: 'Los tanques, tubos y tapas redondos necesitan medidas cuidadosas.',
+  coord_plane: 'La obra está organizada en una cuadrícula. Encuentra las distancias.',
+  probability: 'El equipo saca piezas de cajas mezcladas. ¿Qué probabilidad hay?',
+  exponents: 'Las pilas que se duplican y triplican crecen rápido. Las potencias mantienen la cuenta en orden.',
+  sq_roots: 'Azulejos cuadrados y cajas en forma de cubo: a partir del tamaño, encuentra el lado.',
+  sci_notation: 'Los proyectos gigantes usan números enormes, así que escríbelos de la forma corta.',
+  eq_multi_step: 'Dos planes de alquiler, una respuesta. Encuentra dónde son iguales.',
+  slope: 'Cada rampa y cada techo tiene una inclinación. Mídela.',
+  linear_models: 'Los costos y las ventas siguen patrones en línea recta. Léelos y predice.',
+  systems: 'Dos pistas, dos incógnitas. Encuentra la única respuesta que cumple las dos.',
+  pythagorean: 'Rampas, vigas y refuerzos del techo: encuentra el lado inclinado.',
+  volume_curved: 'Tanques de agua, conos de tráfico y cúpulas necesitan la cantidad justa de espacio.',
+};
+
 // General feedback that is not tied to one problem, keyed by the English text in skills.js.
 export const NOTES_ES = {
   'Type a number like 12, -3, 4.5 or 3/4.': 'Escribe un número como 12, -3, 4.5 o 3/4.',
@@ -68,6 +109,7 @@ function multFacts(level, theme, rng) {
     prompt: say(theme, {
       jewelry: `Cada pulsera tiene ${b} dijes. ¿Cuántos dijes necesitas para ${a} pulseras?`,
       fabric: `Cada chaqueta necesita ${b} botones. ¿Cuántos botones necesitas para ${a} chaquetas?`,
+      build: `Cada caja de herramientas lleva ${b} llaves. ¿Cuántas llaves necesitas para ${a} cajas de herramientas?`,
       runway: `Hay ${a} modelos y cada modelo usa ${b} pasadores para el cabello. ¿Cuántos pasadores hay en total?`,
     }),
     ...intAns(p),
@@ -90,6 +132,7 @@ function divFacts(level, theme, rng) {
     prompt: say(theme, {
       jewelry: `Tienes ${total} cuentas. Cada collar usa ${b} cuentas. ¿Cuántos collares puedes hacer?`,
       fabric: `Un rollo tiene ${total} pies de listón. Cada moño usa ${b} pies. ¿Cuántos moños puedes hacer?`,
+      build: `Un rollo tiene ${total} pies de cuerda. Cada amarre usa ${b} pies. ¿Cuántos amarres puedes hacer?`,
       runway: `${total} modelos se reparten en equipos de ${b}. ¿Cuántos equipos hay?`,
     }),
     ...intAns(q),
@@ -115,6 +158,7 @@ function fracEquiv(level, theme, rng) {
     prompt: say(theme, {
       jewelry: `Un diseño dice que ${n}/${d} de las cuentas son doradas. El contador de cuentas cuenta en ${D} partes iguales. Completa el espacio en blanco: ${n}/${d} = ?/${D}`,
       fabric: `Un patrón usa ${n}/${d} de yarda. Tu regla está marcada en ${D} partes iguales por yarda. Completa el espacio en blanco: ${n}/${d} = ?/${D}`,
+      build: `Una tabla se corta a ${n}/${d} de pie. Tu cinta métrica está marcada en ${D} partes iguales por pie. Completa el espacio en blanco: ${n}/${d} = ?/${D}`,
       runway: `${n}/${d} del desfile es ropa de noche. El horario tiene ${D} espacios iguales. Completa el espacio en blanco: ${n}/${d} = ?/${D}`,
     }),
     ...intAns(n * k),
@@ -138,6 +182,7 @@ function fracSimplify(level, theme, rng) {
     prompt: say(theme, {
       jewelry: `${N} de las ${D} gemas de una corona son azules. Escribe la fracción ${N}/${D} en su forma más simple.`,
       fabric: `Usaste ${N}/${D} de un rollo de seda. Escribe ${N}/${D} en su forma más simple.`,
+      build: `${N} de los ${D} ladrillos de la tarima son rojos. Escribe ${N}/${D} en su forma más simple.`,
       runway: `${N} de los ${D} looks del desfile son rojos. Escribe ${N}/${D} en su forma más simple.`,
     }),
     ...fracAns(N, D, { requireFraction: true, simplest: true }),
@@ -159,6 +204,7 @@ function decimals(level, theme, rng) {
       prompt: say(theme, {
         jewelry: `Un cierre cuesta $${money(a)} y una cadena cuesta $${money(b)}. ¿Cuál es el total en dólares?`,
         fabric: `El hilo cuesta $${money(a)} y los botones cuestan $${money(b)}. ¿Cuál es el total en dólares?`,
+        build: `Una caja de clavos cuesta $${money(a)} y una caja de tornillos cuesta $${money(b)}. ¿Cuál es el total en dólares?`,
         runway: `El brillo labial cuesta $${money(a)} y un moño para el cabello cuesta $${money(b)}. ¿Cuál es el total en dólares?`,
       }),
       ...decAns(a + b),
@@ -176,6 +222,7 @@ function decimals(level, theme, rng) {
     prompt: say(theme, {
       jewelry: `Los aretes cuestan $${money(cost)}. Pagas con un billete de $${bill / 100}. ¿Cuánto cambio recibes?`,
       fabric: `La tela cuesta $${money(cost)}. Pagas con un billete de $${bill / 100}. ¿Cuánto cambio recibes?`,
+      build: `El pegamento para madera cuesta $${money(cost)}. Pagas con un billete de $${bill / 100}. ¿Cuánto cambio recibes?`,
       runway: `Los boletos para el desfile cuestan $${money(cost)}. Pagas con un billete de $${bill / 100}. ¿Cuánto cambio recibes?`,
     }),
     ...decAns(bill - cost),
@@ -198,6 +245,7 @@ function fracPart(level, theme, rng) {
     prompt: say(theme, {
       jewelry: `Una cadena mide ${L} cm de largo. La parte del cierre usa ${n}/${d} de la cadena. ¿Cuántos cm mide la parte del cierre?`,
       fabric: `Un rollo de listón mide ${L} cm de largo. Un adorno usa ${n}/${d} del listón. ¿Cuántos cm de adorno son?`,
+      build: `Una tabla mide ${L} cm de largo. Una repisa usa ${n}/${d} de la tabla. ¿Cuántos cm mide la repisa?`,
       runway: `La pasarela mide ${L} pies de largo. Las luces cubren ${n}/${d} de la pasarela. ¿Cuántos pies tienen luces?`,
     }),
     ...intAns(n * k),
@@ -220,6 +268,7 @@ function fracAdd(level, theme, rng) {
     prompt: say(theme, {
       jewelry: `Un collar tiene ${L} cuentas. ${n1}/${d} de ellas son perlas y ${n2}/${d} son cristales. ¿Cuántas cuentas son perlas o cristales?`,
       fabric: `El patrón de una bufanda tiene ${L} rayas. ${n1}/${d} son doradas y ${n2}/${d} son plateadas. ¿Cuántas rayas son doradas o plateadas?`,
+      build: `Una pared tiene ${L} hileras de ladrillos. ${n1}/${d} son rojas y ${n2}/${d} son grises. ¿Cuántas hileras son rojas o grises?`,
       runway: `Un desfile tiene ${L} conjuntos. ${n1}/${d} son rojos y ${n2}/${d} son negros. ¿Cuántos conjuntos son rojos o negros?`,
     }),
     ...intAns(k * (n1 + n2)),
@@ -261,6 +310,7 @@ function fracAddUnlike(level, theme, rng) {
     prompt: say(theme, {
       jewelry: `Un colgante usa ${a}/${b} de onza de plata y ${c}/${d} de onza de oro. ¿Cuántas onzas de metal hay en total? Responde con una fracción.`,
       fabric: `Un vestido usa ${a}/${b} de yarda de encaje y ${c}/${d} de yarda de satín. ¿Cuántas yardas usa en total? Responde con una fracción.`,
+      build: `Un marco usa ${a}/${b} de yarda de tubo y ${c}/${d} de yarda de riel. ¿Cuántas yardas usa en total? Responde con una fracción.`,
       runway: `El desfile dedica ${a}/${b} de hora a los looks casuales y ${c}/${d} de hora a los vestidos de gala. ¿Cuántas horas son en total? Responde con una fracción.`,
     }),
     ...ans,
@@ -290,6 +340,7 @@ function fracMult(level, theme, rng) {
     prompt: say(theme, {
       jewelry: `Tienes ${c}/${d} de metro de cadena y usas ${a}/${b} de esa cadena para una tobillera. ¿Cuántos metros usas? Responde con una fracción.`,
       fabric: `Queda ${c}/${d} de yarda de terciopelo. Un cuello usa ${a}/${b} de esa tela. ¿Cuántas yardas mide el cuello? Responde con una fracción.`,
+      build: `Queda ${c}/${d} de yarda de cable. Una conexión usa ${a}/${b} de ese cable. ¿Cuántas yardas mide la conexión? Responde con una fracción.`,
       runway: `El ensayo dura ${c}/${d} de hora y ${a}/${b} de ese tiempo es el final. ¿Cuántas horas dura el final? Responde con una fracción.`,
     }),
     ...ans,
@@ -320,6 +371,7 @@ function ratio(level, theme, rng) {
     prompt: say(theme, {
       jewelry: `El patrón de una pulsera usa ${a} cuentas doradas por cada ${b} cuentas plateadas. Usas ${a * k} cuentas doradas. ¿Cuántas cuentas plateadas necesitas?`,
       fabric: `Una mezcla de tinte necesita ${a} gotas de rosa por cada ${b} gotas de dorado. Usas ${a * k} gotas de rosa. ¿Cuántas gotas de dorado necesitas?`,
+      build: `Una mezcla de concreto necesita ${a} cubetas de grava por cada ${b} cubetas de arena. Usas ${a * k} cubetas de grava. ¿Cuántas cubetas de arena necesitas?`,
       runway: `El desfile tiene ${a} estilistas por cada ${b} modelos. Hay ${a * k} estilistas. ¿Cuántos modelos hay?`,
     }),
     ...intAns(k * b),
@@ -337,7 +389,7 @@ function unitRate(level, theme, rng) {
   const unit = level === 3 ? pick(rng, [125, 150, 175, 225, 250, 275, 350]) : 100 * int(rng, 2, 9);
   const price = q * unit;
   const m = int(rng, 2, 9) + (level === 3 ? 1 : 0);
-  const [many, one] = say(theme, { jewelry: ['pasadores para el cabello', 'pasador'], fabric: ['carretes de hilo', 'carrete'], runway: ['brillos labiales', 'brillo labial'] });
+  const [many, one] = say(theme, { jewelry: ['pasadores para el cabello', 'pasador'], fabric: ['carretes de hilo', 'carrete'], runway: ['brillos labiales', 'brillo labial'], build: ['cajas de clavos', 'caja'] });
   if (level === 1) {
     return {
       prompt: `${q} ${many} cuestan $${money(price)}. ¿Cuántos dólares cuesta un ${one}?`,
@@ -365,6 +417,7 @@ function fdpConvert(level, theme, rng) {
       prompt: say(theme, {
         jewelry: `${n}/${d} de los anillos están en oferta. ¿Qué porcentaje es eso?`,
         fabric: `${n}/${d} de la tela es de algodón. ¿Qué porcentaje es eso?`,
+        build: `${n}/${d} del piso tiene azulejos. ¿Qué porcentaje es eso?`,
         runway: `${n}/${d} de los asientos están ocupados. ¿Qué porcentaje es eso?`,
       }),
       ...intAns(p),
@@ -379,6 +432,7 @@ function fdpConvert(level, theme, rng) {
       prompt: say(theme, {
         jewelry: `Una báscula de gemas marca ${dec}. Escribe ${dec} como porcentaje.`,
         fabric: `Una tabla de telas dice que se usó ${dec} del rollo. Escribe ${dec} como porcentaje.`,
+        build: `Una tabla de avance dice que se pintó ${dec} de la pared. Escribe ${dec} como porcentaje.`,
         runway: `Una encuesta muestra que a ${dec} del público le encantó el desfile. Escribe ${dec} como porcentaje.`,
       }),
       ...intAns(p),
@@ -392,6 +446,7 @@ function fdpConvert(level, theme, rng) {
     prompt: say(theme, {
       jewelry: `Hoy se vendieron ${n} de ${d} pulseras. ¿Qué porcentaje se vendió?`,
       fabric: `${n} de ${d} patrones están terminados. ¿Qué porcentaje está terminado?`,
+      build: `${n} de ${d} ventanas están instaladas. ¿Qué porcentaje está instalado?`,
       runway: `${n} de ${d} looks recibieron una ovación de pie. ¿Qué porcentaje es eso?`,
     }),
     ...(Number.isInteger(p) ? intAns(p) : { answer: p, answerText: String(p), form: 'decimal' }),
@@ -408,6 +463,7 @@ function percentOf(level, theme, rng) {
     prompt: say(theme, {
       jewelry: `Una tienda tiene ${N} anillos. El ${pct}% de ellos tiene gemas. ¿Cuántos anillos tienen gemas?`,
       fabric: `Un pedido tiene ${N} camisas. El ${pct}% está terminado. ¿Cuántas camisas están terminadas?`,
+      build: `Un pedido tiene ${N} tablas. El ${pct}% está cortado. ¿Cuántas tablas están cortadas?`,
       runway: `${N} personas vinieron al desfile. El ${pct}% era del equipo de diseño. ¿Cuántas personas del equipo de diseño vinieron?`,
     }),
     ...intAns(part),
@@ -431,6 +487,7 @@ function percent(level, theme, rng) {
     prompt: say(theme, {
       jewelry: `Un colgante cuesta $${P}. Hoy tiene ${pct}% de descuento. ¿Cuál es el precio de oferta en dólares?`,
       fabric: `Una bufanda de seda cuesta $${P}. La etiqueta dice ${pct}% de descuento. ¿Cuál es el precio de oferta en dólares?`,
+      build: `Un taladro cuesta $${P}. La etiqueta dice ${pct}% de descuento. ¿Cuál es el precio de oferta en dólares?`,
       runway: `Unas botas de pasarela cuestan $${P}. Tienen ${pct}% de descuento. ¿Cuál es el precio de oferta en dólares?`,
     }),
     ...intAns(P - disc),
@@ -457,6 +514,7 @@ function intAdd(level, theme, rng) {
       prompt: say(theme, {
         jewelry: `Tu presupuesto para joyas es $${a}. Gastas $${b}. ¿Cuál es tu saldo ahora? (Usa − para el dinero que debes.)`,
         fabric: `Afuera del estudio hace ${a}°F. La temperatura baja ${b} grados. ¿Cuál es la temperatura ahora?`,
+        build: `En la obra hace ${a}°F. La temperatura baja ${b} grados. ¿Cuál es la temperatura ahora?`,
         runway: `El desfile en la montaña empieza a ${a}°F. En la noche, la temperatura baja ${b} grados. ¿Cuál es la temperatura en la noche?`,
       }),
       ...intAns(ans),
@@ -472,6 +530,7 @@ function intAdd(level, theme, rng) {
       prompt: say(theme, {
         jewelry: `Tu saldo es ${a} dólares porque debes dinero de materiales. Vendes un anillo por $${b}. ¿Cuál es tu saldo ahora?`,
         fabric: `El cuarto de teñido está a ${a}°C. La temperatura sube ${b} grado${b === 1 ? '' : 's'}. ¿Cuál es la temperatura ahora?`,
+        build: `La caseta de la obra está a ${a}°C. La temperatura sube ${b} grado${b === 1 ? '' : 's'}. ¿Cuál es la temperatura ahora?`,
         runway: `Al amanecer hace ${a}°F en la pasarela de la montaña. La temperatura sube ${b} grado${b === 1 ? '' : 's'}. ¿Cuál es la temperatura ahora?`,
       }),
       ...intAns(ans),
@@ -489,6 +548,7 @@ function intAdd(level, theme, rng) {
     prompt: say(theme, {
       jewelry: `Un anillo se guarda a ${a}°F y una perla se guarda a ${b}°F. ¿Cuántos grados más caliente está el anillo? Calcula ${neg(a)} − ${neg(b)}.`,
       fabric: `El estudio de Atlanta está a ${a}°F y el estudio de Oslo está a ${b}°F. ¿Cuántos grados más caliente está Atlanta? Calcula ${neg(a)} − ${neg(b)}.`,
+      build: `La obra de Atlanta está a ${a}°F y la obra de Oslo está a ${b}°F. ¿Cuántos grados más caliente está Atlanta? Calcula ${neg(a)} − ${neg(b)}.`,
       runway: `La pasarela está a ${a}°F y la carpa de hielo está a ${b}°F. ¿Cuántos grados más caliente está la pasarela? Calcula ${neg(a)} − ${neg(b)}.`,
     }),
     ...intAns(ans),
@@ -498,7 +558,7 @@ function intAdd(level, theme, rng) {
 }
 
 function intMult(level, theme, rng) {
-  const tag = say(theme, { jewelry: 'Código de gema', fabric: 'Código de patrón', runway: 'Código del desfile' });
+  const tag = say(theme, { jewelry: 'Código de gema', fabric: 'Código de patrón', runway: 'Código del desfile', build: 'Código de la obra' });
   if (level === 1) {
     const a = int(rng, 2, 9);
     const b = int(rng, 2, 9);
@@ -506,6 +566,7 @@ function intMult(level, theme, rng) {
       prompt: say(theme, {
         jewelry: `El precio de la plata baja $${a} por día durante ${b} días. ¿Cuál es el cambio total? Calcula ${b} × (−${a}).`,
         fabric: `Un rollo de tela pierde ${a} yardas por semana durante ${b} semanas. ¿Cuál es el cambio total? Calcula ${b} × (−${a}).`,
+        build: `Un montón de grava pierde ${a} toneladas por semana durante ${b} semanas. ¿Cuál es el cambio total? Calcula ${b} × (−${a}).`,
         runway: `La temperatura baja ${a} grados cada hora durante ${b} horas. ¿Cuál es el cambio total? Calcula ${b} × (−${a}).`,
       }),
       ...intAns(-a * b),
@@ -546,6 +607,7 @@ function exprEval(level, theme, rng) {
     prompt: say(theme, {
       jewelry: level === 3 ? `Una fórmula para enfriar gemas es ${a}h + ${b}. ¿Cuánto vale cuando h = ${x}?` : `Un taller de joyería cobra ${expr} dólares por h horas de trabajo. ¿Cuánto cuesta cuando h = ${x}?`,
       fabric: level === 3 ? `Una prueba de estiramiento usa la fórmula ${a}h + ${b}. ¿Cuánto vale cuando h = ${x}?` : `La fórmula de precio de un taller de costura es ${expr} dólares por h horas. ¿Cuál es el precio cuando h = ${x}?`,
+      build: level === 3 ? `Una prueba de carga usa la fórmula ${a}h + ${b}. ¿Cuánto vale cuando h = ${x}?` : `La fórmula de precio de un carpintero es ${expr} dólares por h horas. ¿Cuál es el precio cuando h = ${x}?`,
       runway: level === 3 ? `Una fórmula de iluminación es ${a}h + ${b}. ¿Cuánto vale cuando h = ${x}?` : `La fórmula de precio de un servicio de estilismo es ${expr} dólares por h horas. ¿Cuál es el precio cuando h = ${x}?`,
     }),
     ...intAns(val),
@@ -569,6 +631,7 @@ function eqOneStep(level, theme, rng) {
       prompt: say(theme, {
         jewelry: `Tenías algunas cuentas y luego compraste ${a} más. Ahora tienes ${x + a}. Resuelve x + ${a} = ${x + a}.`,
         fabric: `Tenías algunas yardas de tela y conseguiste ${a} más. Ahora tienes ${x + a}. Resuelve x + ${a} = ${x + a}.`,
+        build: `Tenías algunos sacos de cemento y conseguiste ${a} más. Ahora tienes ${x + a}. Resuelve x + ${a} = ${x + a}.`,
         runway: `Había algunos modelos detrás del escenario y luego llegaron ${a} más. Ahora hay ${x + a}. Resuelve x + ${a} = ${x + a}.`,
       }),
       ...intAns(x),
@@ -583,6 +646,7 @@ function eqOneStep(level, theme, rng) {
       prompt: say(theme, {
         jewelry: `Los dijes cuestan $${a} cada uno. Gastaste $${a * x}. ¿Cuántos compraste? Resuelve ${a}x = ${a * x}.`,
         fabric: `Los parches cuestan $${a} cada uno. Gastaste $${a * x}. ¿Cuántos compraste? Resuelve ${a}x = ${a * x}.`,
+        build: `Las bisagras cuestan $${a} cada una. Gastaste $${a * x}. ¿Cuántas compraste? Resuelve ${a}x = ${a * x}.`,
         runway: `Los boletos cuestan $${a} cada uno. Un grupo gastó $${a * x}. ¿Cuántos boletos compró? Resuelve ${a}x = ${a * x}.`,
       }),
       ...intAns(x),
@@ -615,6 +679,7 @@ function eqTwoStep(level, theme, rng) {
       ? say(theme, {
           jewelry: `Un taller de joyería cobra una tarifa de diseño de $${b} más $${a} por cada dije. El total fue $${c}. ¿Cuántos dijes? Resuelve ${eq}.`,
           fabric: `Un taller de costura cobra una tarifa de prueba de $${b} más $${a} por cada dobladillo. El total fue $${c}. ¿Cuántos dobladillos? Resuelve ${eq}.`,
+          build: `Un electricista cobra una tarifa de visita de $${b} más $${a} por cada enchufe. El total fue $${c}. ¿Cuántos enchufes? Resuelve ${eq}.`,
           runway: `Un servicio de estilismo cobra una tarifa de reserva de $${b} más $${a} por cada look. El total fue $${c}. ¿Cuántos looks? Resuelve ${eq}.`,
         })
       : `Resuelve ${eq}.`;
@@ -644,6 +709,7 @@ function fracDiv(level, theme, rng) {
       prompt: say(theme, {
         jewelry: `Tienes ${w} metros de cadena. Cada tobillera usa 1/${d} de metro. ¿Cuántas tobilleras puedes hacer?`,
         fabric: `Tienes ${w} yardas de listón. Cada moño usa 1/${d} de yarda. ¿Cuántos moños puedes hacer?`,
+        build: `Tienes ${w} yardas de cuerda. Cada amarre usa 1/${d} de yarda. ¿Cuántos amarres puedes hacer?`,
         runway: `El desfile dura ${w} horas. Cada look tiene 1/${d} de hora. ¿Cuántos looks caben?`,
       }),
       ...intAns(w * d),
@@ -670,6 +736,7 @@ function fracDiv(level, theme, rng) {
     prompt: say(theme, {
       jewelry: `Tienes ${a}/${b} de libra de cuentas. En cada bolsa caben ${c}/${d} de libra. ¿Cuántas bolsas puedes llenar? Responde con una fracción o un número entero.`,
       fabric: `Tienes ${a}/${b} de yarda de encaje. Cada puño usa ${c}/${d} de yarda. ¿Cuántos puños puedes hacer? Responde con una fracción o un número entero.`,
+      build: `Tienes ${a}/${b} de yarda de tubo. Cada conexión usa ${c}/${d} de yarda. ¿Cuántas conexiones puedes hacer? Responde con una fracción o un número entero.`,
       runway: `Quedan ${a}/${b} de hora. Cada pasada por la pasarela dura ${c}/${d} de hora. ¿Cuántas pasadas caben? Responde con una fracción o un número entero.`,
     }),
     ...ans,
@@ -694,6 +761,7 @@ function decMultDiv(level, theme, rng) {
       prompt: say(theme, {
         jewelry: `Un dije cuesta $${money(p)}. ¿Cuánto cuestan ${n} dijes?`,
         fabric: `Un carrete de hilo cuesta $${money(p)}. ¿Cuánto cuestan ${n} carretes?`,
+        build: `Una caja de tornillos cuesta $${money(p)}. ¿Cuánto cuestan ${n} cajas?`,
         runway: `Un par de pestañas cuesta $${money(p)}. ¿Cuánto cuestan los pares para ${n} modelos?`,
       }),
       ...decAns(p * n),
@@ -713,6 +781,7 @@ function decMultDiv(level, theme, rng) {
       prompt: say(theme, {
         jewelry: `${n} personas dividen en partes iguales un pedido de cuentas de $${money(total)}. ¿Cuánto paga cada persona?`,
         fabric: `${n} personas del estudio comparten una cuenta de tela de $${money(total)}. ¿Cuánto paga cada persona?`,
+        build: `${n} personas de la obra comparten una cuenta de madera de $${money(total)}. ¿Cuánto paga cada persona?`,
         runway: `${n} modelos dividen en partes iguales un taxi de $${money(total)}. ¿Cuánto paga cada modelo?`,
       }),
       ...decAns(each),
@@ -732,6 +801,7 @@ function decMultDiv(level, theme, rng) {
     prompt: say(theme, {
       jewelry: `El alambre de plata cuesta $${money(c)} por metro. Compras ${t / 10} metros. ¿Cuánto cuesta?`,
       fabric: `El terciopelo cuesta $${money(c)} por yarda. Compras ${t / 10} yardas. ¿Cuánto cuesta?`,
+      build: `El tubo de cobre cuesta $${money(c)} por yarda. Compras ${t / 10} yardas. ¿Cuánto cuesta?`,
       runway: `La cinta para la pasarela cuesta $${money(c)} por metro. Necesitas ${t / 10} metros. ¿Cuánto cuesta?`,
     }),
     ...decAns(cents),
@@ -754,6 +824,7 @@ function inequalities(level, theme, rng) {
       prompt: say(theme, {
         jewelry: `Tienes ${b} cuentas y necesitas más de ${c} para un collar. Resuelve b + ${b} > ${c}. b > ¿qué número?`,
         fabric: `Tienes ${b} pies de ribete y necesitas más de ${c}. Resuelve t + ${b} > ${c}. t > ¿qué número?`,
+        build: `Tienes ${b} pies de cerca y necesitas más de ${c}. Resuelve t + ${b} > ${c}. t > ¿qué número?`,
         runway: `Hay ${b} asientos ocupados y el desfile necesita más de ${c}. Resuelve s + ${b} > ${c}. s > ¿qué número?`,
       }),
       ...intAns(x),
@@ -773,6 +844,7 @@ function inequalities(level, theme, rng) {
       prompt: say(theme, {
         jewelry: `Cada anillo cuesta $${a}. Puedes gastar como máximo $${c}. Resuelve ${a}r ≤ ${c}. r ≤ ¿qué número?`,
         fabric: `Cada parche cuesta $${a}. Tu límite es $${c}. Resuelve ${a}p ≤ ${c}. p ≤ ¿qué número?`,
+        build: `Cada saco de mortero cuesta $${a}. Tu límite es $${c}. Resuelve ${a}p ≤ ${c}. p ≤ ¿qué número?`,
         runway: `Cada look toma ${a} minutos. El desfile puede durar como máximo ${c} minutos. Resuelve ${a}m ≤ ${c}. m ≤ ¿qué número?`,
       }),
       ...intAns(x),
@@ -793,6 +865,7 @@ function inequalities(level, theme, rng) {
     prompt: say(theme, {
       jewelry: `Las pulseras se venden a $${a} cada una y la mesa en la feria de artesanías cuesta $${b}. ¿Cuántas pulseras debes vender para tener más de $${goal} de ganancia? Resuelve ${a}n − ${b} > ${goal}. ¿Cuál es el número entero más pequeño que funciona?`,
       fabric: `Las bolsas de tela se venden a $${a} cada una y el puesto cuesta $${b}. ¿Cuántas debes vender para tener más de $${goal} de ganancia? Resuelve ${a}n − ${b} > ${goal}. ¿Cuál es el número entero más pequeño que funciona?`,
+      build: `Las casitas para pájaros se venden a $${a} cada una y el puesto cuesta $${b}. ¿Cuántas debes vender para tener más de $${goal} de ganancia? Resuelve ${a}n − ${b} > ${goal}. ¿Cuál es el número entero más pequeño que funciona?`,
       runway: `Los boletos del desfile se venden a $${a} cada uno y las luces cuestan $${b}. ¿Cuántos boletos debes vender para ganar más de $${goal}? Resuelve ${a}n − ${b} > ${goal}. ¿Cuál es el número entero más pequeño que funciona?`,
     }),
     ...intAns(ans),
@@ -818,6 +891,7 @@ function exprEquiv(level, theme, rng) {
       prompt: say(theme, {
         jewelry: `Una bandeja tiene ${a}x anillos, luego ${k} perlas más y ${b}x anillos más. Simplifica ${a}x + ${k} + ${b}x = ?x + ${k}. ¿Qué número va delante de la x?`,
         fabric: `Un patrón usa ${a}x pulgadas, luego ${k} pulgadas y luego ${b}x pulgadas. Simplifica ${a}x + ${k} + ${b}x = ?x + ${k}. ¿Qué número va delante de la x?`,
+        build: `El marco de una pared usa ${a}x pulgadas, luego ${k} pulgadas y luego ${b}x pulgadas. Simplifica ${a}x + ${k} + ${b}x = ?x + ${k}. ¿Qué número va delante de la x?`,
         runway: `Un desfile tiene ${a}x looks, ${k} moños y luego ${b}x looks más. Simplifica ${a}x + ${k} + ${b}x = ?x + ${k}. ¿Qué número va delante de la x?`,
       }),
       ...intAns(a + b),
@@ -839,6 +913,7 @@ function exprEquiv(level, theme, rng) {
         ? say(theme, {
             jewelry: `Hay ${a} cajas de regalo, y cada caja tiene x anillos y ${b} aretes: ${a}(${inside}). Completa el espacio en blanco: ${a}(${inside}) = ${a}x + ?`,
             fabric: `Hay ${a} conjuntos, y cada conjunto usa x botones y ${b} broches de presión: ${a}(${inside}). Completa el espacio en blanco: ${a}(${inside}) = ${a}x + ?`,
+            build: `Hay ${a} puertas, y cada puerta usa x tornillos y ${b} bisagras: ${a}(${inside}). Completa el espacio en blanco: ${a}(${inside}) = ${a}x + ?`,
             runway: `Hay ${a} modelos, y cada modelo lleva x prendedores y ${b} pinzas: ${a}(${inside}). Completa el espacio en blanco: ${a}(${inside}) = ${a}x + ?`,
           })
         : `Usa la propiedad distributiva. Completa el espacio en blanco: ${a}(${inside}) = ${a}x + ?`,
@@ -865,6 +940,7 @@ function proportion(level, theme, rng) {
       prompt: say(theme, {
         jewelry: `${x1} metros de cadena cuestan $${money(k * x1)} y ${x2} metros cuestan $${money(k * x2)}. El costo es proporcional. ¿Cuál es la tasa unitaria (dólares por metro)?`,
         fabric: `${x1} yardas de seda cuestan $${money(k * x1)} y ${x2} yardas cuestan $${money(k * x2)}. El costo es proporcional. ¿Cuál es el costo por yarda?`,
+        build: `${x1} yardas de cable cuestan $${money(k * x1)} y ${x2} yardas cuestan $${money(k * x2)}. El costo es proporcional. ¿Cuál es el costo por yarda?`,
         runway: `${x1} horas de iluminación cuestan $${money(k * x1)} y ${x2} horas cuestan $${money(k * x2)}. El costo es proporcional. ¿Cuál es el costo por hora?`,
       }),
       ...decAns(k),
@@ -888,6 +964,7 @@ function proportion(level, theme, rng) {
       prompt: say(theme, {
         jewelry: `En un plano de exhibición, 1 cm representa ${s} cm de la vitrina real. La vitrina mide ${d} cm de largo en el plano. ¿Cuánto mide la vitrina real, en cm?`,
         fabric: `En el boceto de un patrón, 1 pulgada representa ${s} pulgadas de tela. Una manga mide ${d} pulgadas en el boceto. ¿Cuánto mide la manga real?`,
+        build: `En un plano, 1 pulgada representa ${s} pulgadas de pared. Una ventana mide ${d} pulgadas en el plano. ¿Cuánto mide de ancho la ventana real?`,
         runway: `En un plano del escenario, 1 cm representa ${s} metros. La pasarela mide ${d} cm en el plano. ¿Cuánto mide la pasarela real, en metros?`,
       }),
       ...(Number.isInteger(real) ? intAns(real) : decAns(Math.round(real * 100))),
@@ -910,6 +987,7 @@ function proportion(level, theme, rng) {
     prompt: say(theme, {
       jewelry: `${a} collares necesitan ${b} metros de cadena. Con la misma proporción, ¿cuántos metros se necesitan para ${a * m} collares?`,
       fabric: `${a} vestidos necesitan ${b} yardas de tela. Con la misma proporción, ¿cuántas yardas se necesitan para ${a * m} vestidos?`,
+      build: `${a} cobertizos necesitan ${b} yardas de moldura. Con la misma proporción, ¿cuántas yardas se necesitan para ${a * m} cobertizos?`,
       runway: `${a} desfiles necesitan ${b} horas de ensayo. Con la misma proporción, ¿cuántas horas se necesitan para ${a * m} desfiles?`,
     }),
     ...intAns(b * m),
@@ -934,6 +1012,7 @@ function areaVolume(level, theme, rng) {
       prompt: say(theme, {
         jewelry: `Un dije triangular tiene una base de ${b} mm y una altura de ${h} mm. ¿Cuál es su área en mm cuadrados?`,
         fabric: `Una bufanda triangular tiene una base de ${b} pulgadas y una altura de ${h} pulgadas. ¿Cuál es su área en pulgadas cuadradas?`,
+        build: `Un letrero triangular tiene una base de ${b} pulgadas y una altura de ${h} pulgadas. ¿Cuál es su área en pulgadas cuadradas?`,
         runway: `Una pancarta triangular tiene una base de ${b} pies y una altura de ${h} pies. ¿Cuál es su área en pies cuadrados?`,
       }),
       ...intAns((b * h) / 2),
@@ -950,7 +1029,7 @@ function areaVolume(level, theme, rng) {
   const h = int(rng, 2, 7);
   const vol = l * w * h;
   const sa = 2 * (l * w + l * h + w * h);
-  const what = say(theme, { jewelry: 'un joyero', fabric: 'una caja de regalo', runway: 'una caja de zapatos' });
+  const what = say(theme, { jewelry: 'un joyero', fabric: 'una caja de regalo', runway: 'una caja de zapatos', build: 'una caja de herramientas' });
   if (level === 2) {
     return {
       prompt: `Tienes ${what} que mide ${l} pulgadas de largo, ${w} pulgadas de ancho y ${h} pulgadas de alto. ¿Cuál es su volumen en pulgadas cúbicas?`,
@@ -980,7 +1059,7 @@ function areaVolume(level, theme, rng) {
 
 // 7.GSR.5: circles (use 3.14 for pi)
 function circles(level, theme, rng) {
-  const thing = say(theme, { jewelry: 'un dije redondo', fabric: 'una falda circular', runway: 'un escenario redondo' });
+  const thing = say(theme, { jewelry: 'un dije redondo', fabric: 'una falda circular', runway: 'un escenario redondo', build: 'una tapa de alcantarilla redonda' });
   const unit = say(theme, { jewelry: 'cm', fabric: 'pulgadas', runway: 'pies' });
   const sqWord = unit === 'pulgadas' ? 'cuadradas' : 'cuadrados';
   if (level === 1) {
@@ -1014,7 +1093,7 @@ function circles(level, theme, rng) {
 
 // 6.PAR.8: the coordinate plane
 function coordPlane(level, theme, rng) {
-  const place = say(theme, { jewelry: 'una cuadrícula de exhibición', fabric: 'la cuadrícula de un tapete de corte', runway: 'la cuadrícula del escenario' });
+  const place = say(theme, { jewelry: 'una cuadrícula de exhibición', fabric: 'la cuadrícula de un tapete de corte', runway: 'la cuadrícula del escenario', build: 'la cuadrícula del mapa de la obra' });
   if (level < 3) {
     const y = level === 1 ? int(rng, 1, 9) : int(rng, -9, 9);
     const x1 = level === 1 ? int(rng, 1, 6) : -int(rng, 1, 9);
@@ -1055,11 +1134,11 @@ function coordPlane(level, theme, rng) {
 
 // 7.PR.6: probability
 function probability(level, theme, rng) {
-  const [itemA, itemB, itemC] = say(theme, { jewelry: ['de color rosa', 'de color morado', 'de color dorado'], fabric: ['de rayas', 'de un solo color', 'de flores'], runway: ['de color rojo', 'de color negro', 'de color blanco'] });
-  const things = say(theme, { jewelry: 'cuentas', fabric: 'retazos', runway: 'boletos' });
-  const container = say(theme, { jewelry: 'una bolsa', fabric: 'un cesto', runway: 'un sombrero' });
+  const [itemA, itemB, itemC] = say(theme, { jewelry: ['de color rosa', 'de color morado', 'de color dorado'], fabric: ['de rayas', 'de un solo color', 'de flores'], runway: ['de color rojo', 'de color negro', 'de color blanco'], build: ['de acero', 'de latón', 'de cobre'] });
+  const things = say(theme, { jewelry: 'cuentas', fabric: 'retazos', runway: 'boletos', build: 'arandelas' });
+  const container = say(theme, { jewelry: 'una bolsa', fabric: 'un cesto', runway: 'un sombrero', build: 'una cubeta' });
   // Spanish agreement words for the noun in `things` (no rng used)
-  const [los, una, la] = say(theme, { jewelry: ['las', 'una', 'la'], fabric: ['los', 'uno', 'lo'], runway: ['los', 'uno', 'lo'] });
+  const [los, una, la] = say(theme, { jewelry: ['las', 'una', 'la'], fabric: ['los', 'uno', 'lo'], runway: ['los', 'uno', 'lo'], build: ['las', 'una', 'la'] });
   if (level === 1) {
     const p = int(rng, 1, 9);
     const q = int(rng, 1, 9);
@@ -1104,7 +1183,7 @@ function probability(level, theme, rng) {
 
 // 8.NR.2: integer exponents
 function exponents(level, theme, rng) {
-  const lead = say(theme, { jewelry: 'La cantidad de cuentas en un collar de varias capas crece por potencias.', fabric: 'Un patrón se duplica y se triplica al repetirse.', runway: 'Las vistas del desfile crecen por potencias.' });
+  const lead = say(theme, { jewelry: 'La cantidad de cuentas en un collar de varias capas crece por potencias.', fabric: 'Un patrón se duplica y se triplica al repetirse.', runway: 'Las vistas del desfile crecen por potencias.', build: 'Las pilas de ladrillos se duplican y se triplican al crecer la pared.' });
   if (level === 1) {
     const b = int(rng, 2, 5);
     const n = b === 5 ? int(rng, 2, 3) : int(rng, 2, 4);
@@ -1173,7 +1252,7 @@ function exponents(level, theme, rng) {
 
 // 8.NR.1, 8.NR.2: square roots and cube roots
 function sqRoots(level, theme, rng) {
-  const tile = say(theme, { jewelry: 'dije cuadrado', fabric: 'parche cuadrado de colcha', runway: 'panel cuadrado del escenario' });
+  const tile = say(theme, { jewelry: 'dije cuadrado', fabric: 'parche cuadrado de colcha', runway: 'panel cuadrado del escenario', build: 'azulejo cuadrado' });
   const unit = say(theme, { jewelry: 'mm', fabric: 'pulgadas', runway: 'pies' });
   const sqWord = unit === 'pulgadas' ? 'cuadradas' : 'cuadrados';
   const cubeWord = unit === 'pulgadas' ? 'cúbicas' : 'cúbicos';
@@ -1219,7 +1298,7 @@ function sqRoots(level, theme, rng) {
 
 // 8.NR.2: scientific notation
 function sciNotation(level, theme, rng) {
-  const things = say(theme, { jewelry: 'cuentas', fabric: 'puntadas', runway: 'vistas' });
+  const things = say(theme, { jewelry: 'cuentas', fabric: 'puntadas', runway: 'vistas', build: 'clavos' });
   if (level === 1) {
     let m = int(rng, 11, 99);
     if (m % 10 === 0) m += 1;
@@ -1227,7 +1306,7 @@ function sciNotation(level, theme, rng) {
     const N = m * 10 ** (e - 1);
     const c = (m / 10).toFixed(1);
     return {
-      prompt: `El estudio contó ${commas(N)} ${things} este año. En notación científica, eso es ${c} × 10 elevado a una potencia. ¿Cuál es el exponente?`,
+      prompt: `${say(theme, { fabric: 'El estudio', build: 'El almacén de materiales' })} contó ${commas(N)} ${things} este año. En notación científica, eso es ${c} × 10 elevado a una potencia. ¿Cuál es el exponente?`,
       ...intAns(e),
       hints: ['Mueve el punto decimal a la izquierda hasta que quede un solo dígito delante de él. Cuenta los movimientos.', `${commas(N)} se convierte en ${c}.`, `El punto se movió ${e} lugares, así que ${commas(N)} = ${c} × 10${sup(e)}. El exponente es ${e}.`],
       mistakes: [{ value: e - 1, text: 'Eso cuenta solo los ceros. Cuenta cada lugar que se mueve el punto decimal, pasando por cada dígito.' }],
@@ -1251,7 +1330,7 @@ function sciNotation(level, theme, rng) {
   const p = q + d;
   const times = 10 ** d;
   return {
-    prompt: `Un video de la pasarela tiene ${c} × 10${sup(p)} vistas. Otro tiene ${c} × 10${sup(q)} vistas. ¿Cuántas veces más vistas tiene el primero?`,
+    prompt: `Un video ${say(theme, { fabric: 'de la pasarela', build: 'de una grúa' })} tiene ${c} × 10${sup(p)} vistas. Otro tiene ${c} × 10${sup(q)} vistas. ¿Cuántas veces más vistas tiene el primero?`,
     ...intAns(times),
     hints: ['Los números de adelante son iguales, así que compara las potencias de 10.', `10${sup(p)} ÷ 10${sup(q)} = 10${sup(p - q)}.`, `10${sup(d)} = ${commas(times)}, así que son ${times} veces más.`],
     mistakes: [{ value: d, text: `${d} es la diferencia de los exponentes. La respuesta es 10 elevado a esa potencia.` }],
@@ -1295,9 +1374,9 @@ function eqMultiStep(level, theme, rng) {
   const r = s + int(rng, 1, 5);
   const p = int(rng, 2, 10) * 5;
   const q = p + (r - s) * h;
-  const what = say(theme, { jewelry: 'una mesa de joyería', fabric: 'un taller de costura', runway: 'un estudio de fotografía' });
+  const what = say(theme, { jewelry: 'una mesa de joyería', fabric: 'un taller de costura', runway: 'un estudio de fotografía', build: 'una mezcladora de cemento' });
   return {
-    prompt: `Para rentar ${what}, el Estudio A cobra $${p} más $${r} por hora. El Estudio B cobra $${q} más $${s} por hora. ¿Después de cuántas horas cuestan lo mismo?`,
+    prompt: `Para rentar ${what}, ${say(theme, { fabric: 'el Estudio', build: 'la Tienda' })} A cobra $${p} más $${r} por hora. ${say(theme, { fabric: 'El Estudio', build: 'La Tienda' })} B cobra $${q} más $${s} por hora. ¿Después de cuántas horas cuestan lo mismo?`,
     ...intAns(h),
     hints: [`Escríbelo como ecuación: ${p} + ${r}h = ${q} + ${s}h.`, `Resta ${s}h y ${p} en ambos lados: ${r - s}h = ${q - p}.`, `h = ${q - p} ÷ ${r - s} = ${h} horas.`],
     mistakes: [{ value: (q - p) / (r + s), text: `Resta ${s}h en ambos lados. Las tarifas por hora se restan, no se suman.` }],
@@ -1306,7 +1385,7 @@ function eqMultiStep(level, theme, rng) {
 
 // 8.PAR.4, 8.FGR.5: slope and y-intercept
 function slope(level, theme, rng) {
-  const place = say(theme, { jewelry: 'el boceto de una cadena', fabric: 'una línea de corte en la cuadrícula', runway: 'una rampa en el plano del escenario' });
+  const place = say(theme, { jewelry: 'el boceto de una cadena', fabric: 'una línea de corte en la cuadrícula', runway: 'una rampa en el plano del escenario', build: 'una rampa en el plano' });
   if (level === 1) {
     const m = int(rng, 1, 5);
     const x1 = int(rng, 0, 4);
@@ -1360,7 +1439,7 @@ function slope(level, theme, rng) {
 
 // 8.FGR.5, 8.FGR.6: linear functions and trend lines
 function linearModels(level, theme, rng) {
-  const job = say(theme, { jewelry: 'un anillo hecho a la medida', fabric: 'un trabajo de sastrería', runway: 'una sesión de fotos' });
+  const job = say(theme, { jewelry: 'un anillo hecho a la medida', fabric: 'un trabajo de sastrería', runway: 'una sesión de fotos', build: 'un trabajo de carpintería' });
   const r = int(rng, 3, 15) * 5;
   const c = int(rng, 2, 12) * 5;
   const xs = level === 1 ? [1, 2, 3] : [2, 3, 4];
@@ -1387,7 +1466,7 @@ function linearModels(level, theme, rng) {
   const m = int(rng, 2, 9);
   const b = int(rng, 5, 40);
   const w = int(rng, 6, 20);
-  const what = say(theme, { jewelry: 'pulseras vendidas', fabric: 'bufandas vendidas', runway: 'boletos vendidos' });
+  const what = say(theme, { jewelry: 'pulseras vendidas', fabric: 'bufandas vendidas', runway: 'boletos vendidos', build: 'casitas para pájaros vendidas' });
   return {
     prompt: `Un diagrama de dispersión de ${what} cada semana tiene una línea de tendencia y = ${m}x + ${b}, donde x es el número de la semana. Úsala para predecir y en la semana ${w}.`,
     ...intAns(m * w + b),
@@ -1427,7 +1506,7 @@ function systems(level, theme, rng) {
       mistakes: [{ value: x, text: `Ese es el valor de x. Sustitúyelo en cualquiera de las dos ecuaciones para hallar y.` }],
     };
   }
-  const item = say(theme, { jewelry: ['dijes de oro', 'dijes de plata'], fabric: ['bufandas de seda', 'bufandas de algodón'], runway: ['boletos de primera fila', 'boletos normales'] });
+  const item = say(theme, { jewelry: ['dijes de oro', 'dijes de plata'], fabric: ['bufandas de seda', 'bufandas de algodón'], runway: ['boletos de primera fila', 'boletos normales'], build: ['tablas de roble', 'tablas de pino'] });
   const pa = int(rng, 6, 15);
   const pb = int(rng, 2, pa - 2);
   const xa = int(rng, 3, 20);
@@ -1435,7 +1514,7 @@ function systems(level, theme, rng) {
   const total = xa + xb;
   const cost = pa * xa + pb * xb;
   return {
-    prompt: `La boutique vendió ${total} ${item[0].split(' ')[0]} en total: ${item[0]} a $${pa} por unidad y ${item[1]} a $${pb} por unidad. El total fue $${cost}. ¿Qué cantidad de ${item[0]} se vendió?`,
+    prompt: `${say(theme, { fabric: 'La boutique', build: 'La maderería' })} vendió ${total} ${item[0].split(' ')[0]} en total: ${item[0]} a $${pa} por unidad y ${item[1]} a $${pb} por unidad. El total fue $${cost}. ¿Qué cantidad de ${item[0]} se vendió?`,
     ...intAns(xa),
     hints: [`Sea g = ${item[0]} y s = ${item[1]}: g + s = ${total} y ${pa}g + ${pb}s = ${cost}.`, `Si las ${total} piezas fueran ${item[1]}: ${pb} × ${total} = ${pb * total}. Los $${cost - pb * total} de más vienen de la venta de ${item[0]}.`, `Cada una de esas piezas suma $${pa - pb} más, así que ${cost - pb * total} ÷ ${pa - pb} = ${xa}.`],
     mistakes: [{ value: xb, text: `Esa es la cantidad de ${item[1]} vendida. La pregunta es sobre ${item[0]}.` }],
@@ -1447,7 +1526,7 @@ function pythagorean(level, theme, rng) {
   const [a, b, c] = pick(rng, TRIPLES);
   const unit = say(theme, { jewelry: 'mm', fabric: 'pulgadas', runway: 'pies' });
   if (level === 1) {
-    const what = say(theme, { jewelry: 'Un colgante triangular', fabric: 'Un parche de esquina', runway: 'Una rampa del escenario' });
+    const what = say(theme, { jewelry: 'Un colgante triangular', fabric: 'Un parche de esquina', runway: 'Una rampa del escenario', build: 'Un refuerzo del techo' });
     return {
       prompt: `${what} tiene forma de triángulo rectángulo, con catetos de ${a} y ${b} ${unit}. ¿Cuánto mide el lado más largo, la hipotenusa?`,
       ...intAns(c),
@@ -1459,7 +1538,7 @@ function pythagorean(level, theme, rng) {
     };
   }
   if (level === 2) {
-    const what = say(theme, { jewelry: 'un exhibidor', fabric: 'una mesa de corte', runway: 'un telón de fondo' });
+    const what = say(theme, { jewelry: 'un exhibidor', fabric: 'una mesa de corte', runway: 'un telón de fondo', build: 'una pared' });
     return {
       prompt: `Una viga de apoyo de ${c} ${unit} está recargada contra ${what}. Su extremo de abajo está a ${a} ${unit} de la base. ¿Hasta qué altura llega?`,
       ...intAns(b),
@@ -1475,7 +1554,7 @@ function pythagorean(level, theme, rng) {
   const sx = rng() < 0.5 ? 1 : -1;
   const x2 = x1 + a;
   const y2 = y1 + sx * b;
-  const place = say(theme, { jewelry: 'la cuadrícula del exhibidor', fabric: 'la cuadrícula del tapete de corte', runway: 'la cuadrícula del escenario' });
+  const place = say(theme, { jewelry: 'la cuadrícula del exhibidor', fabric: 'la cuadrícula del tapete de corte', runway: 'la cuadrícula del escenario', build: 'la cuadrícula del mapa de la obra' });
   return {
     prompt: `En ${place}, ¿qué distancia hay en línea recta de (${x1}, ${y1}) a (${x2}, ${y2})?`,
     ...intAns(c),
@@ -1491,7 +1570,7 @@ function volumeCurved(level, theme, rng) {
   if (level === 1) {
     const r = int(rng, 1, 6);
     const h = int(rng, 2, 10);
-    const what = say(theme, { jewelry: 'Una lata redonda para cuentas', fabric: 'Un estuche para carretes de hilo', runway: 'Una base redonda de exhibición' });
+    const what = say(theme, { jewelry: 'Una lata redonda para cuentas', fabric: 'Un estuche para carretes de hilo', runway: 'Una base redonda de exhibición', build: 'Un tanque de agua' });
     return {
       prompt: `${what} es un cilindro con radio de ${r} ${unit} y altura de ${h} ${unit}. Usa 3.14 para pi. ¿Cuál es su volumen en ${cubic}?`,
       ...decAns(314 * r * r * h),
@@ -1505,7 +1584,7 @@ function volumeCurved(level, theme, rng) {
   if (level === 2) {
     const r = int(rng, 1, 6);
     const h = 3 * int(rng, 1, 4);
-    const what = say(theme, { jewelry: 'Un molde para aretes en forma de cono', fabric: 'Un cono de estambre', runway: 'Una lámpara en forma de cono' });
+    const what = say(theme, { jewelry: 'Un molde para aretes en forma de cono', fabric: 'Un cono de estambre', runway: 'Una lámpara en forma de cono', build: 'Un cono de tráfico' });
     return {
       prompt: `${what} tiene radio de ${r} ${unit} y altura de ${h} ${unit}. Usa 3.14 para pi. ¿Cuál es su volumen en ${cubic}?`,
       ...decAns((314 * r * r * h) / 3),
@@ -1514,7 +1593,7 @@ function volumeCurved(level, theme, rng) {
     };
   }
   const r = pick(rng, [3, 6]);
-  const what = say(theme, { jewelry: 'Una cuenta de vidrio', fabric: 'Un alfiletero redondo', runway: 'Una bola disco gigante' });
+  const what = say(theme, { jewelry: 'Una cuenta de vidrio', fabric: 'Un alfiletero redondo', runway: 'Una bola disco gigante', build: 'Un tanque de agua redondo' });
   const cents = (314 * 4 * r ** 3) / 3;
   return {
     prompt: `${what} es una esfera con radio de ${r} ${unit}. Usa 3.14 para pi. ¿Cuál es su volumen en ${cubic}?`,

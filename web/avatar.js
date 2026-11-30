@@ -2,6 +2,7 @@
 // on top. Placeholder art drawn in code, so it stays small and needs no image files.
 import { pick, cleanLook, mix, describeLook } from './look.js';
 import { itemById, colorHex } from './items.js';
+import { BUILD_GEAR } from './worlds.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 let uid = 0; // keeps clip and pattern ids unique when many avatars are on one screen
@@ -987,6 +988,175 @@ const ITEM_ART = {
   ]),
 };
 
+// ---------- Build Crew ----------
+// In the Build Crew world the designer is a construction worker: work clothes, a hi-vis vest, boots and
+// a hard hat, with earned pieces drawn as work gear (names in worlds.js). Placeholder art, like the rest.
+const HIVIS = '#ff7a1a';
+const REFLECT = '#e9eef2';
+const HARDHAT = '#ffc21a';
+const BOOT = '#a8743f';
+const WORK_PANTS = '#4a5d78';
+
+function workClothes(ctx) {
+  const out = [];
+  const shirt = ctx.teeColor;
+  sleeves('short', shirt, out);
+  out.push(el('rect', { x: 76, y: 200, width: 48, height: 20, rx: 6, fill: WORK_PANTS }));
+  out.push(el('rect', { x: 79, y: 210, width: 18, height: 44, rx: 6, fill: WORK_PANTS }));
+  out.push(el('rect', { x: 103, y: 210, width: 18, height: 44, rx: 6, fill: WORK_PANTS }));
+  out.push(el('path', { d: 'M84 232 L92 232 M108 232 L116 232', stroke: mix(WORK_PANTS, '#000000', 0.25), 'stroke-width': 2 })); // knee seams
+  out.push(el('rect', { x: 72, y: 146, width: 56, height: 62, rx: 14, fill: shirt }));
+  out.push(el('rect', { x: 74, y: 200, width: 52, height: 5, rx: 2, fill: '#3b2f25' }));
+  out.push(el('rect', { x: 96, y: 199, width: 8, height: 7, rx: 1.5, fill: '#c9c9c9' }));
+  return out;
+}
+
+// The safety vest: two front panels with reflective stripes, worn over the shirt or coveralls.
+function safetyVest() {
+  const panel = (d) => el('path', { d, fill: HIVIS });
+  return [
+    panel('M71 147 L91 147 L91 212 L74 212 Q70 180 71 147 Z'),
+    panel('M129 147 L109 147 L109 212 L126 212 Q130 180 129 147 Z'),
+    el('path', { d: 'M72 180 L91 180 M109 180 L128 180 M73 196 L91 196 M109 196 L127 196', stroke: REFLECT, 'stroke-width': 4 }),
+    el('path', { d: 'M80 147 L80 180 M120 147 L120 180', stroke: REFLECT, 'stroke-width': 3 }),
+  ];
+}
+
+const bootPair = (c) => feet((cx) => [
+  el('rect', { x: cx - 9.5, y: 246, width: 19, height: 22, rx: 4, fill: c.main }),
+  el('ellipse', { cx: cx + 1, cy: 267, rx: 13.5, ry: 7, fill: c.main }),
+  el('rect', { x: cx - 13, y: 270, width: 27, height: 5, rx: 2, fill: '#3b2f25' }),
+  el('path', { d: `M${cx - 4} 251 L${cx + 4} 251 M${cx - 4} 256 L${cx + 4} 256 M${cx - 4} 261 L${cx + 4} 261`, stroke: c.light, 'stroke-width': 1.4 }),
+  el('ellipse', { cx: cx + 5, cy: 266, rx: 6, ry: 3.5, fill: c.dark, opacity: 0.5 }), // toe cap
+]);
+
+// A hard hat: a dome with a raised ridge and a short brim (full brim all round when asked).
+function hardHat(c, { brim = false, lamp = false, stickers = false } = {}) {
+  const out = [
+    el('path', { d: 'M60 46 Q58 8 100 7 Q142 8 140 46 Z', fill: c.main }),
+    el('path', { d: 'M94 8 Q93 28 94 45 L106 45 Q107 28 106 8 Q100 6.5 94 8 Z', fill: c.dark, opacity: 0.45 }),
+    el('path', { d: 'M70 40 Q70 18 84 12', fill: 'none', stroke: c.light, 'stroke-width': 3, 'stroke-linecap': 'round', opacity: 0.8 }),
+    brim
+      ? el('ellipse', { cx: 100, cy: 47, rx: 60, ry: 8.5, fill: c.main, stroke: c.dark, 'stroke-width': 1.2 })
+      : el('path', { d: 'M56 44 Q100 38 144 44 Q146 52 100 52 Q54 52 56 44 Z', fill: c.main, stroke: c.dark, 'stroke-width': 1.2 }),
+  ];
+  if (lamp) {
+    out.push(el('rect', { x: 91, y: 24, width: 18, height: 12, rx: 3, fill: '#3b3b46' }));
+    out.push(el('circle', { cx: 100, cy: 30, r: 4.5, fill: '#fff6c2', stroke: '#e8b830', 'stroke-width': 1 }));
+  }
+  if (stickers) {
+    out.push(el('circle', { cx: 78, cy: 30, r: 5, fill: '#2fc9a2' }));
+    out.push(el('rect', { x: 113, y: 22, width: 11, height: 8, rx: 2, fill: '#4aa8ff', transform: 'rotate(-12 118 26)' }));
+    out.push(el('path', { d: 'M120 36 L123 42 L117 42 Z', fill: '#ff5fa8' }));
+  }
+  return out;
+}
+
+const BUILD_ART = {
+  hardhat: (c) => hardHat(c),
+  'gold-hardhat': () => hardHat(tone(GOLD)),
+  'hardhat-brim': (c) => hardHat(c, { brim: true }),
+  'hardhat-lamp': (c) => hardHat(c, { lamp: true }),
+  'hardhat-sticker': (c) => hardHat(c, { stickers: true }),
+
+  'id-badge': (c) => [
+    el('path', { d: 'M86 142 Q100 164 114 142', fill: 'none', stroke: c.main, 'stroke-width': 2.5 }),
+    el('rect', { x: 93, y: 158, width: 14, height: 18, rx: 2, fill: '#ffffff', stroke: c.dark, 'stroke-width': 1 }),
+    el('rect', { x: 96, y: 161, width: 8, height: 6, rx: 1, fill: c.main }),
+    el('path', { d: 'M96 170 L104 170 M96 173 L102 173', stroke: c.dark, 'stroke-width': 1 }),
+  ],
+  whistle: (c) => [
+    el('path', { d: 'M86 142 Q100 162 114 142', fill: 'none', stroke: c.dark, 'stroke-width': 1.5 }),
+    el('rect', { x: 95, y: 160, width: 13, height: 7, rx: 3, fill: c.main }),
+    el('circle', { cx: 97, cy: 166, r: 4.5, fill: c.main }),
+    el('circle', { cx: 97, cy: 166, r: 1.6, fill: c.dark }),
+  ],
+  'ear-defenders': (c) => [
+    el('path', { d: 'M82 140 Q100 154 118 140', fill: 'none', stroke: c.dark, 'stroke-width': 4 }),
+    el('ellipse', { cx: 81, cy: 139, rx: 7, ry: 8, fill: c.main, stroke: c.dark, 'stroke-width': 1.2 }),
+    el('ellipse', { cx: 119, cy: 139, rx: 7, ry: 8, fill: c.main, stroke: c.dark, 'stroke-width': 1.2 }),
+  ],
+  lanyard: () => [
+    el('path', { d: 'M86 142 Q100 166 114 142', fill: 'none', stroke: '#2448b8', 'stroke-width': 2.5 }),
+    el('rect', { x: 91, y: 160, width: 18, height: 16, rx: 4, fill: HARDHAT, stroke: '#232041', 'stroke-width': 1 }),
+    el('circle', { cx: 100, cy: 168, r: 4, fill: '#232041' }),
+    el('rect', { x: 107, y: 170, width: 7, height: 2, fill: '#c9c9c9' }),
+  ],
+  'neck-gaiter': (c) => [
+    el('rect', { x: 86, y: 126, width: 28, height: 24, rx: 8, fill: c.main }),
+    el('path', { d: 'M87 134 L113 134 M87 142 L113 142', stroke: c.light, 'stroke-width': 2 }),
+  ],
+
+  flannel: (c) => [
+    ...jacket(c, { hem: 222, cuff: c.dark }),
+    ...[156, 170, 184, 198, 212].map((y) => el('path', { d: `M68 ${y} L91 ${y} M109 ${y} L132 ${y}`, stroke: c.dark, 'stroke-width': 2, opacity: 0.6 })),
+    ...[74, 82, 116, 124].map((x) => el('path', { d: `M${x} 148 L${x} 220`, stroke: c.light, 'stroke-width': 1.5, opacity: 0.6 })),
+    el('path', { d: 'M88 146 L82 160 L91 156 Z M112 146 L118 160 L109 156 Z', fill: c.dark }),
+  ],
+  // safety yellow-green, unless the student earned a colour version
+  'hivis-jacket': (c, { variant } = {}) => [
+    ...jacket(variant ? c : tone('#cfe81d'), { hem: 214 }),
+    el('path', { d: 'M68 182 L91 182 M109 182 L132 182 M69 198 L91 198 M109 198 L131 198', stroke: REFLECT, 'stroke-width': 4 }),
+    ...['L', 'R'].map((side) => line(along(ARM[side], 0.62), along(ARM[side], 0.7), REFLECT, 16)),
+  ],
+  coveralls: () => {
+    const c = tone('#e8711a');
+    return [
+      ...['L', 'R'].map((side) => line(ARM[side][0], along(ARM[side], 0.32), c.main, 16)),
+      el('rect', { x: 72, y: 146, width: 56, height: 72, rx: 14, fill: c.main }),
+      el('rect', { x: 79, y: 208, width: 18, height: 48, rx: 6, fill: c.main }),
+      el('rect', { x: 103, y: 208, width: 18, height: 48, rx: 6, fill: c.main }),
+      el('path', { d: 'M100 148 L100 206', stroke: c.dark, 'stroke-width': 1.5 }),
+      el('rect', { x: 106, y: 160, width: 14, height: 12, rx: 2, fill: c.dark, opacity: 0.6 }),
+      el('path', { d: 'M80 250 L96 250 M104 250 L120 250', stroke: REFLECT, 'stroke-width': 3 }),
+    ];
+  },
+  poncho: () => {
+    const c = tone('#ffd21f');
+    return [
+      el('path', { d: 'M52 130 Q100 118 148 130 L166 246 L34 246 Z', fill: c.main, opacity: 0.95 }),
+      el('path', { d: 'M38 226 L162 226', stroke: REFLECT, 'stroke-width': 5 }),
+    ];
+  },
+  gloves: (c) =>
+    ['L', 'R'].flatMap((side) => {
+      const [hx, hy] = along(ARM[side], 1.08);
+      const [wx, wy] = along(ARM[side], 0.94);
+      return [line([wx, wy], along(ARM[side], 0.99), c.dark, 15), el('circle', { cx: hx, cy: hy, r: 8, fill: c.main }), el('circle', { cx: hx - 2, cy: hy - 2, r: 2.5, fill: c.light, opacity: 0.7 })];
+    }),
+
+  'tool-pouch': (c) => [
+    el('path', { d: 'M84 148 L130 204', stroke: c.dark, 'stroke-width': 3, 'stroke-linecap': 'round' }),
+    el('rect', { x: 140, y: 196, width: 3, height: 14, fill: '#c9c9c9' }),
+    el('rect', { x: 138.5, y: 190, width: 6, height: 8, rx: 2, fill: '#c8203f' }),
+    el('rect', { x: 122, y: 204, width: 26, height: 22, rx: 4, fill: c.main }),
+    el('path', { d: 'M122 210 L148 210', stroke: c.dark, 'stroke-width': 2 }),
+  ],
+  'tool-belt': (c) => [
+    el('rect', { x: 70, y: 198, width: 60, height: 9, rx: 3, fill: c.dark }),
+    el('rect', { x: 62, y: 203, width: 18, height: 22, rx: 4, fill: c.main }),
+    el('rect', { x: 120, y: 203, width: 18, height: 22, rx: 4, fill: c.main }),
+    el('rect', { x: 67, y: 192, width: 4, height: 14, fill: '#8a5a2b' }),
+    el('rect', { x: 63, y: 190, width: 12, height: 5, rx: 1, fill: '#7d8794' }), // hammer head
+    el('path', { d: 'M126 196 L126 206 M131 194 L131 206', stroke: '#7d8794', 'stroke-width': 2.5, 'stroke-linecap': 'round' }),
+    el('rect', { x: 96, y: 198, width: 8, height: 9, rx: 1.5, fill: '#c9c9c9' }),
+  ],
+  'lunch-box': (c) => [
+    el('path', { d: 'M136 210 Q144 198 152 210', fill: 'none', stroke: c.dark, 'stroke-width': 3 }),
+    el('rect', { x: 130, y: 208, width: 28, height: 22, rx: 4, fill: c.main, stroke: c.dark, 'stroke-width': 1 }),
+    el('path', { d: 'M130 216 L158 216', stroke: c.dark, 'stroke-width': 1.5 }),
+    el('rect', { x: 141, y: 213, width: 6, height: 5, rx: 1, fill: '#c9c9c9' }),
+  ],
+  'blueprint-tube': (c) => [
+    el('path', { d: 'M118 148 L54 178', stroke: c.dark, 'stroke-width': 3, 'stroke-linecap': 'round' }),
+    el('rect', { x: 42, y: 168, width: 12, height: 62, rx: 6, fill: c.main }),
+    el('rect', { x: 41, y: 166, width: 14, height: 7, rx: 3, fill: c.dark }),
+    el('rect', { x: 41, y: 226, width: 14, height: 6, rx: 3, fill: c.dark }),
+  ],
+  // tan leather, unless the student earned a colour version
+  'work-boots': (c, { variant } = {}) => bootPair(variant ? c : tone(BOOT)),
+};
+
 // The pack part of a backpack sits behind the body.
 const BACK_ART = {
   backpack: (c) => [el('rect', { x: 63, y: 140, width: 74, height: 76, rx: 16, fill: c.dark })],
@@ -997,19 +1167,25 @@ const VIEWS = { full: '0 0 200 280', head: '14 -4 172 176', face: '40 58 120 88'
 
 // look: a saved look (cleaned here). owned: ids of earned items. Options: view (crop),
 // hideHair (face-shape previews), label (accessible name; empty string hides the svg from readers).
-export function drawAvatar(rawLook, owned = [], { view = 'full', hideHair = false, label } = {}) {
+export function drawAvatar(rawLook, owned = [], { view = 'full', hideHair = false, label, world = 'studio' } = {}) {
   const look = cleanLook(rawLook);
   const ctx = { uid: ++uid };
+  const build = world === 'build';
   // One worn piece per spot. A colour version ("sun-hat~teal") is drawn with the base piece's art.
   const on = new Map();
   for (const id of look.wear) {
     const it = itemById(id);
     if (it && owned.includes(id)) on.set(it.slot, it);
   }
+  // In Build Crew some pieces are drawn as work gear instead (see BUILD_GEAR in worlds.js).
+  const artOf = (it, table) => {
+    const swap = build && table === ITEM_ART ? BUILD_GEAR[it.base]?.art : null;
+    return swap ? BUILD_ART[swap] || ITEM_ART[swap] : table[it.base];
+  };
   const art = (slot, table = ITEM_ART) => {
     const it = on.get(slot);
-    const fn = it && table[it.base];
-    return fn ? [fn(tone(colorHex(it.color) || '#888888'), { top, sk })].flat() : [];
+    const fn = it && artOf(it, table);
+    return fn ? [fn(tone(colorHex(it.color) || '#888888'), { top, sk, variant: it.id.includes('~') })].flat() : [];
   };
   ctx.teeColor = on.get('top') ? '#ffffff' : pick('styleColor', look.styleColor).hex;
   const sk = pick('skin', look.skin);
@@ -1032,8 +1208,9 @@ export function drawAvatar(rawLook, owned = [], { view = 'full', hideHair = fals
   L.push(el('rect', { x: 82, y: 214, width: 14, height: 50, rx: 6, fill: sk.base }));
   L.push(el('rect', { x: 104, y: 214, width: 14, height: 50, rx: 6, fill: sk.base }));
   if (on.get('shoes')) L.push(...art('shoes'));
+  else if (build) L.push(...bootPair(tone(BOOT)));
   else for (const cx of [89, 111]) L.push(el('ellipse', { cx, cy: 268, rx: 13, ry: 7, fill: '#ff7ac6' }));
-  L.push(...shoeShine());
+  if (!build) L.push(...shoeShine());
   for (const side of ['L', 'R']) {
     L.push(line(...ARM[side], sk.base, 12));
     const [hx, hy] = along(ARM[side], 1.08);
@@ -1045,11 +1222,16 @@ export function drawAvatar(rawLook, owned = [], { view = 'full', hideHair = fals
     L.push(el('path', { d: blob(64, 196, 6, 3), fill: sk.light, opacity: 0.85 }));
     L.push(el('path', { d: blob(96, 134, 6, 4), fill: sk.light, opacity: 0.85 }));
   }
-  L.push(...outfit(look, ctx, defs));
-  L.push(...art('dress'), ...art('outer'), ...art('wrist'));
+  if (build) {
+    // the builder's work clothes take the place of the chosen style; the vest goes over coveralls too
+    L.push(...workClothes(ctx), ...art('dress'), ...safetyVest(), ...art('outer'), ...art('wrist'));
+  } else {
+    L.push(...outfit(look, ctx, defs));
+    L.push(...art('dress'), ...art('outer'), ...art('wrist'));
+  }
   headwearDrape(head.id, hwColor, L);
   if (head.id !== 'hijab') L.push(...art('scarf'), ...art('neck'));
-  L.push(...clothesShine());
+  L.push(...(build ? clothesShine().slice(0, 2) : clothesShine())); // a sheen, without the sparkles
   L.push(...art('bag'));
 
   // ears, head, face
@@ -1084,14 +1266,16 @@ export function drawAvatar(rawLook, owned = [], { view = 'full', hideHair = fals
   glasses(look.glasses, L);
   const lift = Math.max(-24, Math.min(8, top - 27)); // hats sit on the hair or head covering
   const hat = art('head');
-  if (hat.length) L.push(on.get('head').base === 'crystal-crown' ? hat[0] : el('g', { transform: `translate(0 ${lift})` }, hat));
+  if (hat.length) L.push(on.get('head').base === 'crystal-crown' && !build ? hat[0] : el('g', { transform: `translate(0 ${lift})` }, hat));
+  else if (build) L.push(el('g', { transform: `translate(0 ${lift})` }, hardHat(tone(HARDHAT)))); // every builder has a hard hat
 
   const svg = el('svg', { class: 'avatar', viewBox: VIEWS[view] || VIEWS.full }, L);
   if (label === '') svg.setAttribute('aria-hidden', 'true');
   else {
     svg.setAttribute('role', 'img');
-    const pieces = [...on.values()].filter((it) => it.id !== 'basic-tee').map((it) => it.name);
-    svg.setAttribute('aria-label', label || `${describeLook(look)}${pieces.length ? `, wearing ${pieces.join(', ')}` : ''}`);
+    const pieces = [...on.values()].filter((it) => it.id !== 'basic-tee').map((it) => (build && BUILD_GEAR[it.base] ? BUILD_GEAR[it.base].name : it.name));
+    const who = describeLook(look, { world });
+    svg.setAttribute('aria-label', label || `${who}${pieces.length ? `, wearing ${pieces.join(', ')}` : ''}`);
   }
   return svg;
 }

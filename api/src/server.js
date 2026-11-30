@@ -37,6 +37,7 @@ import {
 import { createProspects, buildPitch } from './prospects.js';
 import { STATES, STATE_BY_CODE } from './states.js';
 import { standardsFor, standardsBrief } from './standards.js';
+import { cleanWorld, DEFAULT_WORLD, WORLD_IDS } from '../../web/worlds.js';
 import { emailConfig, makeMailer, cleanEmail, emailKey, classifyEmail, emails, linkSecret, unsubToken, readUnsubToken, GRADES, PERSONAL_EMAIL_MESSAGE, unknownSchoolMessage, SUPPORT_ROLES, DEFAULT_SUPPORT_EMAIL } from './teacher-signup.js';
 
 const MIME = {
@@ -378,6 +379,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
     spanish: c.spanish === true,
     familyLinks: c.familyLinks !== false,
     selfDelete: c.selfDelete !== false,
+    world: cleanWorld(c.world) || DEFAULT_WORLD,
     districtId: c.districtId || null,
     rosterSyncedAt: c.googleSyncedAt || null,
     authorizedAt: c.authorization?.at || null,
@@ -396,6 +398,8 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       selfDelete: cls?.selfDelete !== false && district?.selfDelete !== false,
       photos: district?.photos !== false,
       spanishFirst: district?.language === 'es',
+      // the game world new students start in (each student can switch; see web/worlds.js)
+      world: cleanWorld(cls?.world) || DEFAULT_WORLD,
       district: district
         ? {
             id: district.id,
@@ -1076,6 +1080,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         spanish: cls?.spanish === true || allow.spanishFirst,
         familyLinks: cls?.familyLinks !== false,
         selfDelete: cls?.selfDelete !== false,
+        world: allow.world,
         allow,
         authorizedAt: cls?.authorization?.at || null,
         authorizedPolicy: cls?.authorization?.policy || null,
@@ -1189,6 +1194,10 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         if (body[k] === undefined) continue;
         if (typeof body[k] !== 'boolean') throw new HttpError(400, `${k} should be true or false`);
         patch[k] = body[k];
+      }
+      if (body.world !== undefined) {
+        if (!cleanWorld(body.world)) throw new HttpError(400, `world should be one of ${WORLD_IDS.join(', ')}`);
+        patch.world = body.world;
       }
       if (body.districtId !== undefined) {
         requireOwner(who);
@@ -1565,8 +1574,11 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       const student = normalizeStudent(await store.getStudentByTokenHash(sha256(/Bearer (\S+)/.exec(req.headers.authorization)[1])));
       const tz = tzOf(req);
       // the signed-in student, plus today's goal on her own clock (and Spanish first from her district)
-      const firstEs = spanishFirstFor(student, await allowForStudent(student));
-      const pub = (s) => ({ ...pubBase(s), spanishFirst: firstEs, today: dailyGoal(s, { now: clock(), tz }) });
+      const allowS = await allowForStudent(student);
+      const firstEs = spanishFirstFor(student, allowS);
+      // the world the student plays in: their own pick, or the class's starting world
+      const worldNow = () => cleanWorld(student.world) || allowS.world;
+      const pub = (s) => ({ ...pubBase(s), spanishFirst: firstEs, today: dailyGoal(s, { now: clock(), tz }), world: worldNow(), worldPicked: Boolean(cleanWorld(s.world)) });
 
       if (method === 'GET' && path === '/api/state') {
         const { familyLinks, selfDelete } = await allowForStudent(student);
@@ -1601,7 +1613,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         }
         if (body.theme !== undefined && !THEMES.includes(body.theme)) throw new HttpError(400, 'unknown theme');
         const es = await spanishOn(student);
-        const { story, storyEs, repair } = startCommission(student, { theme: body.theme, rng, now: clock(), es });
+        const { story, storyEs, repair } = startCommission(student, { theme: body.theme, rng, now: clock(), es, world: worldNow() });
         const task = nextTask(student, rng, { now: clock(), es });
         await store.saveTask(task);
         await store.saveStudent(student);
@@ -1656,7 +1668,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
           if (t && !t.answered) return send(res, 200, { resumed: true, task: publicTask(t), student: pub(student) });
         }
         startPlacement(student, { now: clock() });
-        const task = placementTask(student, rng, { es: await spanishOn(student) });
+        const task = placementTask(student, rng, { es: await spanishOn(student), world: worldNow() });
         await store.saveTask(task);
         await store.saveStudent(student);
         await store.addEvent(student.id, 'placement_start');
@@ -1670,7 +1682,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         const r = applyPlacementAnswer(student, task, body.answer, { skip: body.skip === true });
         if (r.error) throw new HttpError(409, r.error);
         await store.saveTask(task);
-        const next = placementTask(student, rng, { es: await spanishOn(student) });
+        const next = placementTask(student, rng, { es: await spanishOn(student), world: worldNow() });
         let summary = null;
         if (next) await store.saveTask(next);
         else summary = finishPlacement(student, { now: clock() });
@@ -1691,6 +1703,17 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         const code = await issueRecoveryCode(student);
         await store.addEvent(student.id, 'recovery_code_new');
         return send(res, 200, { recoveryCode: code });
+      }
+
+      // The game world (Fashion Studio, Build Crew...). null goes back to the class's starting world.
+      // Only the choice is kept: a world is a look, not anything about the student.
+      if (method === 'POST' && path === '/api/world') {
+        const body = await readJson(req);
+        if (body.world !== null && !cleanWorld(body.world)) throw new HttpError(400, `world should be one of ${WORLD_IDS.join(', ')}`);
+        student.world = body.world === null ? null : cleanWorld(body.world);
+        await store.saveStudent(student);
+        await store.addEvent(student.id, 'world', { world: student.world });
+        return send(res, 200, { student: pub(student) });
       }
 
       // "My look": the features and styles the student picked for their designer.
