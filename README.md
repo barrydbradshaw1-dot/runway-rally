@@ -49,7 +49,9 @@ Database choice: bundled Postgres (`--profile localdb`, the default when `.env` 
 
 Runway Rally speaks LTI 1.3 Advantage. Students open it from a Brightspace course and are signed in with no password, no class code and no nickname screen. Instructors who open it land on the teacher console for that one course. Finishing a commission posts a grade to the Brightspace gradebook, and the console shows how many enrolled students have opened the game.
 
-What the tool stores: an opaque hash of the Brightspace user, a nickname like `Designer 4821`, and game progress. **No names or emails are stored** unless you set `LTI_STORE_NAMES=1`, which keeps only `Given F.` (first name and last initial) as the nickname.
+What the tool stores: a keyed hash of the Brightspace user and course, an encrypted copy of the user ID and the course's roster and grade addresses (Brightspace needs those back to receive grades), a nickname like `Designer 4821`, and game progress. Raw Brightspace user and course IDs are never written to the database. The key comes from `LTI_DATA_KEY` if set (`openssl rand -base64 32`), or else is derived from `LTI_PRIVATE_KEY_B64`, so changing either means the next launch writes fresh values (nothing is lost, but grades for a student wait for their next launch). Servers that stored raw IDs before this version are converted when the API starts.
+
+A platform in `LTI_PLATFORMS` may carry `"districtId"` (a district's id from the owner's **Districts** panel); its courses are then put in that district. **No names or emails are stored** unless you set `LTI_STORE_NAMES=1`, which keeps only `Given F.` (first name and last initial) as the nickname.
 
 ### 1. Prerequisites
 
@@ -219,7 +221,7 @@ ANTHROPIC_API_KEY=sk-ant-...
 # optional: HOMEWORK_DAILY_LIMIT=200
 ```
 
-Each photo is one call to Anthropic's API (roughly 1 to 3 cents a page on Claude Sonnet 5.5), billed to the key's account. `HOMEWORK_DAILY_LIMIT` caps photos per day for the whole server (default 200), and each teacher can read at most 20 photos in 10 minutes. The photo is never saved or logged; the audit log records only how many problems were found. Before turning it on, check Anthropic's commercial data terms (retention and training) and add the AI provider to the school security plan.
+Each photo is one call to Anthropic's API (roughly 1 to 3 cents a page on Claude Sonnet 5.5), billed to the key's account. `HOMEWORK_DAILY_LIMIT` caps photos per day for the whole server (default 200), and each teacher can read at most 20 photos in 10 minutes. The photo is never saved or logged; the audit log records only how many problems were found. Anthropic's commercial terms (checked Nov 30, 2026): API inputs are deleted within 30 days unless flagged for a usage-policy violation (kept up to 2 years) or the law requires more, and aren't used for training. The privacy policy says this. A zero data retention agreement with Anthropic would remove the 30 days; ask Anthropic before relying on it, then update the policy.
 
 ## Answer sounds
 
@@ -234,6 +236,7 @@ All sounds are made in code with Web Audio (`web/sound.js`): no sound files, not
 - **Teacher limits:** so free teacher keys can't be stretched across a whole school, each key holds at most `TEACHER_MAX_CLASSES` classes (default 5) and `TEACHER_MAX_STUDENTS` students across all its classes (default 150). Set either in `.env`; 0 turns it off. A teacher sees "Using 3 of 5 classes · 120 of 150 students" in the console. A 6th class is refused with a note to delete one they no longer use; a student joining once the teacher is full is told the class is full and to ask their teacher (students already in keep playing). Deleting a class or a student who left makes room. The owner has no limits and can still make or hand over classes for any teacher. The **Limits** button beside a teacher sets their own numbers (empty goes back to the default, 0 means no limit), and the change is in the audit log. Brightspace courses are not limited.
 - **Deleting a student:** the Delete button on that student's row removes the student, their answers, tasks, sign-in and recovery codes, and family link.
 - **Deleting a class:** type the class code under Class data and press Delete. Every student in it goes with it. This is how to meet a school's deletion request (Georgia's Student Data Privacy Act asks for 45 days).
+- **Districts (owner):** the **Districts** panel adds a district and puts classes in it, one by one (District column) or by setting a teacher's district, which moves that teacher's untagged classes and every class they make later. Per district, the owner can turn off **family links** and **students deleting their own data** for every class in it, and **Delete all data** removes every class in the district and all its students at once (type the district's name to confirm). A teacher can turn either switch off for one class under the class's Manage panel; a class allows a feature only if both the class and its district do.
 - **Audit log:** each deletion, rename, export, retention run and teacher change is logged with counts only, never nicknames. The owner can read it at `GET /api/admin/audit`.
 
 ## Teacher sign-up and email
@@ -268,8 +271,12 @@ For trying things on a laptop, `EMAIL_PROVIDER=log` prints emails to the server 
 | `GET /api/admin/me` | any | who is signed in, and the retention settings |
 | `GET /api/admin/classes` | any | classes this login can see, with student counts |
 | `POST /api/admin/classes` `{name, endsOn?, agree: true}` | owner, teacher | create a class with a new code; `agree` confirms school approval; the owner may also pass `code` and `teacherId` |
-| `PATCH /api/admin/class/:code` `{name?, endsOn?, joinOpen?, agree?}` | owner, teacher | rename, set the last day, open or close joining, confirm school approval; the owner may set `teacherId` |
-| `PATCH /api/admin/teachers/:id` `{maxClasses, maxStudents}` | owner | one teacher's own limits; `null` means the default, `0` no limit |
+| `PATCH /api/admin/class/:code` `{name?, endsOn?, joinOpen?, agree?, familyLinks?, selfDelete?}` | owner, teacher | rename, set the last day, open or close joining, confirm school approval, turn family links or self-delete on or off; the owner may set `teacherId` and `districtId` |
+| `PATCH /api/admin/teachers/:id` `{maxClasses?, maxStudents?, districtId?}` | owner | one teacher's own limits (`null` means the default, `0` no limit), or their district |
+| `GET`, `POST /api/admin/districts` `{name}` | owner | list districts with class and student counts, or add one |
+| `PATCH /api/admin/districts/:id` `{name?, familyLinks?, selfDelete?}` | owner | rename, or turn family links or self-delete off for the whole district |
+| `DELETE /api/admin/districts/:id/data` `{confirm: name}` | owner | delete every class in the district and all their students |
+| `DELETE /api/admin/districts/:id` | owner | remove the district (its classes stay, untagged) |
 | `PATCH /api/admin/class/:code/student/:id` `{nickname}` | owner, teacher, Brightspace | rename a student (same nickname checks as joining) |
 | `GET /api/admin/class/:code/student/:id/export` | owner, teacher, Brightspace | download everything kept about one student as JSON |
 | `DELETE /api/admin/class/:code/student/:id` | owner, teacher, Brightspace | delete one student |
@@ -315,7 +322,7 @@ The server deletes old data on its own, once when it starts and then every 24 ho
 | Teacher key requests (name, school, email, grade) | 90 days | `TEACHER_REQUEST_KEEP_DAYS=90` |
 | Daily totals and progress snapshots | 35 days (already trimmed as students play) | none |
 
-When a school's agreement ends, set the class's last day (or delete the class) so its data goes within 30 days. Nightly backups keep 14 copies, so deleted data can stay in a backup for up to 14 more days. Each run logs its counts to the server log and the audit log.
+When a school's agreement ends, set the class's last day (or delete the class) so its data goes within 30 days. Nightly backups keep 14 copies, so deleted data can stay in a backup for up to 14 more days. DigitalOcean's daily droplet backups, if turned on, are a separate copy of the whole server that DigitalOcean keeps for 7 days (4 weeks for weekly backups). Each run logs its counts to the server log and the audit log.
 
 ## Privacy controls
 
@@ -331,7 +338,7 @@ When a school's agreement ends, set the class's last day (or delete the class) s
 `scripts/backup.sh` writes `backups/rally-YYYYmmdd-HHMM.sql.gz.enc`, encrypted with AES-256 using `BACKUP_PASSPHRASE` from `.env`, and keeps the newest 14. Without the passphrase it still writes an unencrypted backup, as before, and warns.
 
 1. Make a passphrase: `openssl rand -base64 32`, and put it in `.env` as `BACKUP_PASSPHRASE=...`.
-2. Save the same passphrase in your password manager. It is the only way to open the backups, including DigitalOcean's copies of the droplet if the droplet itself is lost.
+2. Save the same passphrase in your password manager. It is the only way to open the backups if the droplet itself is lost.
 3. Run `bash scripts/backup.sh`, then `bash scripts/restore-test.sh` to prove the new backup opens.
 4. Delete the old unencrypted backups: `rm backups/rally-*.sql.gz` (the script reminds you while any are left).
 
@@ -342,14 +349,18 @@ openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in backups/rally-YYYYmmdd-HHMM
   | docker compose --profile localdb exec -T db psql -U rally -d rally
 ```
 
-openssl asks for the passphrase. Container logs are rotated (5 files of 10 MB per service, set in `docker-compose.yml`).
+openssl asks for the passphrase.
+
+**DigitalOcean droplet backups** are separate from these. They copy the whole droplet, including the live database and `.env`, so they are not protected by `BACKUP_PASSPHRASE`. DigitalOcean doesn't encrypt them at rest, keeps them in the same data center, doesn't expose them outside, and deletes daily ones after 7 days (weekly after 4 weeks). The privacy policy says this. If you'd rather every backup be encrypted with your key, turn DigitalOcean backups off and copy `backups/*.enc` somewhere off the droplet instead; then update the policy's Backups line.
+
+Container logs are rotated (5 files of 10 MB per service, set in `docker-compose.yml`).
 
 ## Safety notes for the pilot
 
-- Only a class code and nickname are collected from students (or, via Brightspace, an opaque user hash and an auto nickname). No names, emails, locations or free chat unless you opt in with `LTI_STORE_NAMES=1`. Teachers who sign up give their name, school, grade and work email; that is adult account data, not student data.
+- Only a class code and nickname are collected from students (or, via Brightspace, a keyed user hash, an encrypted copy of the user ID for grades, and an auto nickname). No names, emails, locations or free chat unless you opt in with `LTI_STORE_NAMES=1`. Teachers who sign up give their name, school, grade and work email; that is adult account data, not student data.
 - Nicknames are filtered (see "Privacy controls"). No word list catches everything, so teachers should glance at their class list; Rename fixes anything that slips through.
 - Each teacher has their own key, stored only as a SHA-256 hash and shown once. A teacher sees only the classes they created or were given. Brightspace instructors get course-scoped signed sessions. `ADMIN_TOKEN` belongs to the server owner alone; don't share it with teachers.
 - Students can join only a class created in the console. Codes are 8 characters from a 31-letter alphabet (about 850 billion possibilities), and joins are limited to 20 tries a minute per IP.
-- Student tokens are stored hashed. Student data is isolated by class code in queries, but there is no per-school tenant table yet.
+- Student tokens are stored hashed. Student data is isolated by class code in queries, but classes can be grouped by district (see Districts).
 - Have counsel review the privacy posture (COPPA, FERPA, district agreements) before a school pilot.
 - Known limit: one request at a time per student is enforced in-process, so run a single API container until you move that lock to the database.
