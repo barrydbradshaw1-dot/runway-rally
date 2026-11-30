@@ -18,8 +18,28 @@ let ltiSession = fromLti ? fromLti[1] : (() => {
     return '';
   }
 })();
+// Signing in with Google hands over a signed teacher session the same way (#google=...), for this tab only.
+const fromGoogle = /^#google=([A-Za-z0-9_.-]{20,2000})$/.exec(location.hash);
+if (fromGoogle) {
+  try {
+    sessionStorage.setItem('rr_google', fromGoogle[1]);
+  } catch {
+    /* memory only */
+  }
+  history.replaceState(null, '', location.pathname);
+}
+let googleSession = ltiSession ? '' : fromGoogle ? fromGoogle[1] : (() => {
+  try {
+    return sessionStorage.getItem('rr_google') || '';
+  } catch {
+    return '';
+  }
+})();
 // The time zone goes along so "this week" and "last played" follow the teacher's clock.
-const authHeaders = () => ({ ...(ltiSession ? { 'x-lti-session': ltiSession } : { 'x-admin-token': state.token }), 'x-tz-offset': String(new Date().getTimezoneOffset()) });
+const authHeaders = () => ({
+  ...(ltiSession ? { 'x-lti-session': ltiSession } : googleSession ? { 'x-google-session': googleSession } : { 'x-admin-token': state.token }),
+  'x-tz-offset': String(new Date().getTimezoneOffset()),
+});
 
 const state = {
   me: null,
@@ -103,7 +123,7 @@ async function fetchClass() {
     /* ignore */
   }
   if (!res.ok) {
-    const msg = ltiSession && res.status === 401 ? 'Your session expired. Open Runway Rally again from your course in Brightspace.' : res.status === 403 ? 'You do not have access to that class.' : res.status === 503 ? 'Admin access is not set up on the server yet (ADMIN_TOKEN).' : body.error || 'Could not load the class.';
+    const msg = ltiSession && res.status === 401 ? 'Your session expired. Open Runway Rally again from your course in Brightspace.' : res.status === 403 ? body.error || 'You do not have access to that class.' : res.status === 503 ? 'Admin access is not set up on the server yet (ADMIN_TOKEN).' : body.error || 'Could not load the class.';
     throw new Error(msg);
   }
   return body;
@@ -137,7 +157,83 @@ function loginScreen(msg = '') {
     err,
     go,
   );
-  show(h('div', { class: 'login stack' }, h('h1', { text: 'Teacher console' }), h('p', { class: 'muted', text: 'See who is learning, who is stuck, and where to pull a small group.' }), h('div', { class: 'card' }, form), h('p', { class: 'muted' }, h('a', { href: '/faq/', target: '_blank', rel: 'noopener', text: 'Teacher FAQ' }), ' · ', policyLink('Privacy policy'))));
+  // shown only when Google sign-in is set up on this server
+  const google = h('div', { class: 'card stack', hidden: true }, h('p', { class: 'muted', text: 'Does your school use Google Classroom? Sign in with your school Google account to bring in your classes and rosters.' }), h('a', { class: 'button primary', href: '/google/teacher', text: 'Sign in with Google' }));
+  fetch('/api/google/info')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((info) => {
+      if (info?.enabled) google.hidden = false;
+    })
+    .catch(() => {});
+  show(h('div', { class: 'login stack' }, h('h1', { text: 'Teacher console' }), h('p', { class: 'muted', text: 'See who is learning, who is stuck, and where to pull a small group.' }), h('div', { class: 'card' }, form), google, h('p', { class: 'muted' }, h('a', { href: '/faq/', target: '_blank', rel: 'noopener', text: 'Teacher FAQ' }), ' · ', policyLink('Privacy policy'))));
+}
+
+// ----- Google Classroom: bring in classes and their rosters -----
+function googlePanel(notify) {
+  const g = state.me?.google;
+  if (!g?.on || state.me?.kind !== 'teacher') return null;
+  const head = h('h2', { id: 'gc-h', text: 'Google Classroom' });
+  if (!g.canImport) {
+    return h(
+      'section',
+      { class: 'panel', 'aria-labelledby': 'gc-h' },
+      head,
+      h('p', { class: 'muted', text: g.linked ? 'Sign in with Google again to bring in more classes or read your rosters. Google sign-ins last an hour.' : 'Sign in with your school Google account to bring in your Google Classroom classes and their rosters. Your students then sign in with their school Google accounts, with no codes to hand out.' }),
+      h('a', { class: 'button primary', href: '/google/teacher', text: 'Sign in with Google' }),
+    );
+  }
+  const list = h('div', { class: 'stack' }, h('p', { class: 'muted', text: 'Loading your Google Classroom classes…' }));
+  const err = h('p', { class: 'error', role: 'alert' });
+  const ends = h('input', { type: 'date' });
+  const agree = h('input', { type: 'checkbox', required: true });
+  const go = h('button', { class: 'primary', type: 'submit', text: 'Bring in classes', disabled: true });
+  const picks = [];
+  api('/api/admin/google/courses')
+    .then(({ courses }) => {
+      list.replaceChildren();
+      if (!courses.length) return list.append(h('p', { class: 'empty', text: 'No active Google Classroom classes where you are a teacher.' }));
+      for (const c of courses) {
+        const box = h('input', { type: 'checkbox', value: c.ref, disabled: c.imported === 'other' });
+        if (!box.disabled) picks.push(box);
+        const note = c.imported === 'yours' ? ` (already here as ${c.code}: ticking it reads its roster again)` : c.imported === 'other' ? ' (another teacher already brought this class in)' : '';
+        list.append(h('label', { class: 'check' }, box, h('span', { text: c.name + note })));
+      }
+      go.disabled = !picks.length;
+    })
+    .catch((ex) => list.replaceChildren(h('p', { class: 'error', text: ex.message })));
+  const form = h(
+    'form',
+    {
+      class: 'stack',
+      onsubmit: async (e) => {
+        e.preventDefault();
+        err.textContent = '';
+        const refs = picks.filter((b) => b.checked).map((b) => b.value);
+        if (!refs.length) return (err.textContent = 'Tick at least one class.');
+        go.disabled = true;
+        try {
+          const r = await api('/api/admin/google/import', { method: 'POST', body: { refs, endsOn: ends.value || null, agree: agree.checked } });
+          const done = r.classes.map((c) => `${c.name} (${c.rosterSize} students on the roster)`).join(', ');
+          await notify(`Brought in ${done}. Open a class to copy the link to post in Google Classroom.${r.problems?.length ? ` Not brought in: ${r.problems.join('. ')}.` : ''}`);
+        } catch (ex) {
+          err.textContent = ex.message;
+          go.disabled = false;
+        }
+      },
+    },
+    list,
+    h('label', {}, 'Last day of class (optional)', ends),
+    h('label', { class: 'check' }, agree, h('span', {}, 'My school has approved Runway Rally for these classes, and I have read the ', policyLink(), '.')),
+    err,
+    go,
+  );
+  return h(
+    'section',
+    { class: 'panel', 'aria-labelledby': 'gc-h' },
+    head,
+    h('p', { class: 'muted', text: 'Runway Rally reads only class names and which students are enrolled. It keeps a scrambled stand-in for each Google account, never names or emails. Students then sign in with their school Google account.' }),
+    form,
+  );
 }
 
 function retentionNote() {
@@ -224,7 +320,7 @@ async function classesScreen(notice = '') {
       h('td', { text: c.name || c.code }),
       h('td', { class: 'mono', text: c.code }),
       h('td', { text: c.students ?? '' }),
-      h('td', { text: [c.kind === 'unregistered' ? 'Not registered, so no one new can join' : c.endsOn ? `Ends ${fmtDay(c.endsOn)}` : c.kind === 'lti' ? 'Brightspace course' : 'No end date', c.kind === 'manual' && !c.joinOpen ? 'closed to new students' : null, c.kind === 'manual' && !c.authorizedAt ? 'school approval not confirmed' : null].filter(Boolean).join(' · ') }),
+      h('td', { text: [c.kind === 'unregistered' ? 'Not registered, so no one new can join' : c.endsOn ? `Ends ${fmtDay(c.endsOn)}` : c.kind === 'lti' ? 'Brightspace course' : c.kind === 'google' ? 'Google Classroom class' : 'No end date', c.kind === 'manual' && !c.joinOpen ? 'closed to new students' : null, c.kind === 'manual' && !c.authorizedAt ? 'school approval not confirmed' : null].filter(Boolean).join(' · ') }),
       owner ? h('td', {}, assign || (c.teacherId ? teacherName(c.teacherId) : '')) : null,
       owner ? h('td', {}, c.kind === 'unregistered' ? '' : districtPick(`District for ${c.code}`, c.districtId, async (e) => { try { await api(`/api/admin/class/${encodeURIComponent(c.code)}`, { method: 'PATCH', body: { districtId: e.target.value || null } }); } catch (ex) { alert(ex.message); } })) : null,
       h('td', {}, h('button', { text: 'Open', onclick: () => openClass(c.code) }), register, approve),
@@ -342,6 +438,7 @@ async function classesScreen(notice = '') {
     notice ? h('div', { class: 'notice', role: 'status' }, h('p', { text: notice })) : null,
     fullNote,
     h('section', { class: 'panel', 'aria-labelledby': 'c-h' }, h('h2', { id: 'c-h', text: 'Classes' }), classes.length ? h('div', { class: 'tablewrap' }, h('table', { class: 'plain' }, h('thead', {}, h('tr', {}, h('th', { text: 'Name' }), h('th', { text: 'Code' }), h('th', { text: 'Students' }), h('th', { text: 'Status' }), owner ? h('th', { text: 'Teacher' }) : null, owner ? h('th', { text: 'District' }) : null, h('th', { text: '' }))), h('tbody', {}, rows))) : h('p', { class: 'empty', text: 'No classes yet. Create one below and share its code with your students.' })),
+    googlePanel((msg) => classesScreen(msg)),
     h('section', { class: 'panel', 'aria-labelledby': 'n-h' }, h('h2', { id: 'n-h', text: 'Create a class' }), h('p', { class: 'muted', text: 'Runway Rally makes a code students type to join, like K7QM-4XPA. Only codes made here work.' }), make),
     owner ? requestsPanel(requests) : null,
     teacherPanel,
@@ -997,7 +1094,7 @@ function dashboard() {
               : null,
             s.id ? h('button', { class: 'ghost small', text: 'Weekly report', 'aria-label': `Weekly report for ${s.nickname}`, onclick: () => reportScreen(s) }) : null,
             s.id ? h('button', { class: 'ghost small', text: 'Rename', 'aria-label': `Rename ${s.nickname}`, onclick: () => renameStudent(s) }) : null,
-            s.id && state.data.kind !== 'lti' ? h('button', { class: 'ghost small', text: 'New sign-in code', 'aria-label': `New sign-in code for ${s.nickname}`, onclick: () => newSignInCode(s) }) : null,
+            s.id && !['lti', 'google'].includes(state.data.kind) ? h('button', { class: 'ghost small', text: 'New sign-in code', 'aria-label': `New sign-in code for ${s.nickname}`, onclick: () => newSignInCode(s) }) : null,
             s.id ? h('button', { class: 'ghost small', text: 'Download data', 'aria-label': `Download data for ${s.nickname}`, onclick: () => exportStudent(s) }) : null,
             s.id ? h('button', { class: 'ghost small', text: 'Delete', 'aria-label': `Delete ${s.nickname}`, onclick: () => deleteStudent(s) }) : null,
           ),
@@ -1018,6 +1115,7 @@ function dashboard() {
       h('div', { class: 'stat' }, h('div', { class: 'n', text: String(needHelp.length) }), h('div', { class: 'l', text: 'Need support' })),
     ),
     checkIn,
+    kind === 'google' ? googleClassPanel() : null,
     h(
       'section',
       { class: 'panel', 'aria-labelledby': 'g-h' },
@@ -1032,7 +1130,7 @@ function dashboard() {
       'section',
       { class: 'panel', 'aria-labelledby': 'm-h' },
       h('div', { class: 'toolbar' }, h('h2', { id: 'm-h', text: 'Mastery by skill' }), sort),
-      students.length ? h('div', { class: 'tablewrap' }, table) : h('p', { class: 'empty', text: kind === 'lti' ? 'No students have opened Runway Rally yet. They launch it from your Brightspace course.' : `No students have joined ${classCode} yet. Share the class code with your class.` }),
+      students.length ? h('div', { class: 'tablewrap' }, table) : h('p', { class: 'empty', text: kind === 'lti' ? 'No students have opened Runway Rally yet. They launch it from your Brightspace course.' : kind === 'google' ? 'No students have signed in yet. Post the class link in Google Classroom; students open it and sign in with their school Google account.' : `No students have joined ${classCode} yet. Share the class code with your class.` }),
       h('div', { class: 'legend' }, h('span', { class: 'l1', text: 'Below 35%' }), h('span', { class: 'l2', text: '35% to 59%' }), h('span', { class: 'l3', text: '60% and up' }), h('span', { text: 'Percentages are shown in every cell, not just color' })),
     ),
     homeworkPanel(),
@@ -1043,6 +1141,51 @@ function dashboard() {
   state.timer = setInterval(() => {
     if (!document.hidden) reload(true);
   }, 30000);
+}
+
+// A Google Classroom class: the link students open, and reading the roster again
+function googleClassPanel() {
+  const g = state.data.google;
+  if (!g) return null;
+  const link = h('input', { type: 'text', readonly: true, value: g.studentLink, 'aria-label': 'Link for students', onfocus: (e) => e.target.select() });
+  const copy = h('button', {
+    text: 'Copy link',
+    onclick: async () => {
+      try {
+        await navigator.clipboard.writeText(g.studentLink);
+        copy.textContent = 'Copied';
+      } catch {
+        link.select();
+      }
+    },
+  });
+  const msg = h('p', { class: 'muted', role: 'status' });
+  const sync = g.canSync && g.signedIn
+    ? h('button', {
+        text: 'Read the roster again',
+        onclick: async () => {
+          sync.disabled = true;
+          try {
+            const r = await api(`/api/admin/class/${encodeURIComponent(state.code)}/google-sync`, { method: 'POST' });
+            msg.textContent = `Roster read again: ${r.roster.enrolled} students.`;
+            await reload(true);
+          } catch (ex) {
+            msg.textContent = ex.message;
+            sync.disabled = false;
+          }
+        },
+      })
+    : g.canSync
+      ? h('a', { class: 'button', href: '/google/teacher', text: 'Sign in with Google to read the roster again' })
+      : null;
+  return h(
+    'section',
+    { class: 'panel', 'aria-labelledby': 'gl-h' },
+    h('h2', { id: 'gl-h', text: 'Google Classroom' }),
+    h('p', { class: 'muted', text: 'Post this link in your Google Classroom class (as a material or announcement). Students open it and sign in with their school Google account. Only students on the roster can join. If a student joins your Google class later, read the roster again.' }),
+    h('div', { class: 'row' }, link, copy, sync),
+    msg,
+  );
 }
 
 // ----- owner: teacher sign-up requests -----
@@ -1168,6 +1311,8 @@ function signOut() {
   }
   sessionStorage.removeItem('rr_admin');
   sessionStorage.removeItem('rr_code');
+  sessionStorage.removeItem('rr_google');
+  googleSession = '';
   state.token = '';
   state.me = null;
   state.data = null;
@@ -1187,11 +1332,17 @@ if (ltiSession) {
       dashboard();
     })
     .catch((e) => show(h('div', { class: 'card' }, h('p', { text: e.message }))));
-} else if (state.token) {
+} else if (googleSession || state.token) {
   api('/api/admin/me')
     .then((me) => {
       state.me = me;
       return classesScreen();
     })
-    .catch((e) => loginScreen(e.status === 403 ? 'Please sign in again.' : e.message));
+    .catch((e) => {
+      if (googleSession && (e.status === 401 || e.status === 403)) {
+        sessionStorage.removeItem('rr_google');
+        googleSession = '';
+      }
+      loginScreen(e.status === 403 ? 'Please sign in again.' : e.message);
+    });
 } else loginScreen();

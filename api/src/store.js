@@ -34,6 +34,14 @@ export class MemoryStore {
     for (const s of this.students.values()) if (s.lti?.ltiKey === key) return structuredClone(s);
     return null;
   }
+  async getStudentByGoogleKey(key) {
+    for (const s of this.students.values()) if (s.google?.userKey === key) return structuredClone(s);
+    return null;
+  }
+  // Google Classroom classes whose imported roster has this (hashed) Google account
+  async findGoogleClasses(subTag) {
+    return [...this.classes.values()].filter((c) => c.kind === 'google' && (c.googleRoster || []).includes(subTag)).map((c) => structuredClone(c));
+  }
   async upsertClass(code, patch) {
     const merged = { code, ...(this.classes.get(code) || {}), ...patch };
     this.classes.set(code, merged);
@@ -115,8 +123,18 @@ export class MemoryStore {
     const t = this.teachers.get(id);
     return t ? this.#teacherOut(t) : null;
   }
+  async getTeacherByGoogleTag(tag) {
+    for (const t of this.teachers.values()) if (t.googleTag === tag) return this.#teacherOut(t);
+    return null;
+  }
+  async setTeacherGoogleTag(id, tag) {
+    const t = this.teachers.get(id);
+    if (!t) return false;
+    t.googleTag = tag;
+    return true;
+  }
   #teacherOut(t) {
-    return { id: t.id, name: t.name, email: t.email ?? null, updatesOff: t.updatesOff === true, maxClasses: t.maxClasses ?? null, maxStudents: t.maxStudents ?? null, districtId: t.districtId ?? null };
+    return { id: t.id, name: t.name, email: t.email ?? null, updatesOff: t.updatesOff === true, maxClasses: t.maxClasses ?? null, maxStudents: t.maxStudents ?? null, districtId: t.districtId ?? null, google: Boolean(t.googleTag) };
   }
   async getTeacherByEmail(emailKey) {
     for (const t of this.teachers.values()) if (t.email && t.email.toLowerCase() === emailKey) return this.#teacherOut(t);
@@ -317,7 +335,7 @@ export class MemoryStore {
   async close() {}
 }
 
-const TEACHER_COLS = 'id, name, email, updates_off AS "updatesOff", max_classes AS "maxClasses", max_students AS "maxStudents", district_id AS "districtId"';
+const TEACHER_COLS = 'id, name, email, updates_off AS "updatesOff", max_classes AS "maxClasses", max_students AS "maxStudents", district_id AS "districtId", (google_tag IS NOT NULL) AS google';
 
 export class PgStore {
   constructor(connectionString) {
@@ -387,6 +405,14 @@ export class PgStore {
     const r = await this.pool.query("SELECT data FROM students WHERE data->>'ltiKey' = $1 OR data->'lti'->>'ltiKey' = $1 LIMIT 1", [key]);
     return r.rows[0]?.data ?? null;
   }
+  async getStudentByGoogleKey(key) {
+    const r = await this.pool.query("SELECT data FROM students WHERE data->'google'->>'userKey' = $1 LIMIT 1", [key]);
+    return r.rows[0]?.data ?? null;
+  }
+  async findGoogleClasses(subTag) {
+    const r = await this.pool.query("SELECT data FROM classes WHERE data->>'kind' = 'google' AND data->'googleRoster' ? $1", [subTag]);
+    return r.rows.map((x) => x.data);
+  }
   async upsertClass(code, patch) {
     const r = await this.pool.query(
       `INSERT INTO classes (code, data) VALUES ($1, $2)
@@ -447,8 +473,16 @@ export class PgStore {
   }
 
   // ----- teachers and classes -----
-  async createTeacher({ id, name, keyHash, email = null }) {
-    await this.pool.query('INSERT INTO teachers (id, name, key_hash, email) VALUES ($1,$2,$3,$4)', [id, name, keyHash, email]);
+  async createTeacher({ id, name, keyHash, email = null, googleTag = null, updatesOff = false }) {
+    await this.pool.query('INSERT INTO teachers (id, name, key_hash, email, google_tag, updates_off) VALUES ($1,$2,$3,$4,$5,$6)', [id, name, keyHash, email, googleTag, updatesOff]);
+  }
+  async getTeacherByGoogleTag(tag) {
+    const r = await this.pool.query(`SELECT ${TEACHER_COLS} FROM teachers WHERE google_tag = $1`, [tag]);
+    return r.rows[0] ?? null;
+  }
+  async setTeacherGoogleTag(id, tag) {
+    const r = await this.pool.query('UPDATE teachers SET google_tag = $2 WHERE id = $1', [id, tag]);
+    return r.rowCount > 0;
   }
   async getTeacherByEmail(emailKey) {
     const r = await this.pool.query(`SELECT ${TEACHER_COLS} FROM teachers WHERE lower(email) = $1`, [emailKey]);
@@ -520,7 +554,7 @@ export class PgStore {
   }
   async listTeachers() {
     const r = await this.pool.query(
-      `SELECT t.id, t.name, t.email, t.updates_off AS "updatesOff", t.max_classes AS "maxClasses", t.max_students AS "maxStudents", t.district_id AS "districtId", t.created_at AS "createdAt",
+      `SELECT t.id, t.name, t.email, t.updates_off AS "updatesOff", t.max_classes AS "maxClasses", t.max_students AS "maxStudents", t.district_id AS "districtId", (t.google_tag IS NOT NULL) AS google, t.created_at AS "createdAt",
               (SELECT count(*)::int FROM classes c WHERE c.data->>'teacherId' = t.id::text) AS classes,
               (SELECT count(*)::int FROM students s JOIN classes c ON c.code = s.class_code WHERE c.data->>'teacherId' = t.id::text) AS students
        FROM teachers t ORDER BY t.created_at`,

@@ -9,7 +9,7 @@ test('the home screen shows "Not you?" beside the nickname, except for Brightspa
 });
 
 test('the home screen has a visible Sign out button that asks first, except for Brightspace students', () => {
-  assert.match(app, /st\.viaLti \? null : h\('button', \{ class: 'ghost', text: 'Sign out', onclick: signOutScreen \}\)/);
+  assert.match(app, /st\.viaLti \? null : h\('button', \{ class: 'ghost', text: 'Sign out', onclick: st\.viaGoogle \? signOut : signOutScreen \}\)/);
   assert.match(app, /function signOutScreen\(\)/);
   assert.match(app, /Get my sign-in code first/);
 });

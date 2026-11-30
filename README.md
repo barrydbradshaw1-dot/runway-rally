@@ -127,6 +127,41 @@ Not supported yet: Deep Linking (add the tool as a link rather than choosing con
 
 Tested against a simulated Brightspace (`api/test/lti.test.js`: fake keyset, token, roster and grade endpoints). **Run one real launch in a sandbox course before a pilot**, since D2L's exact endpoint values and role names are only visible in your own tenant.
 
+## Google Classroom setup
+
+Teachers sign in with their school Google account, pick their Google Classroom classes and bring in the rosters. Each class gets a link (`/google/student?class=GC-XXXXXXXX`) the teacher posts in Google Classroom; students open it and sign in with their school Google account. Only students on the imported roster get in. This is plain Google sign-in plus the Classroom API, not a Classroom add-on, so there is no Marketplace listing and no grade pass-back yet.
+
+It is **off** until `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are both set in `.env`.
+
+What it asks Google for:
+
+| Who | Scopes |
+|---|---|
+| Teacher | `openid email profile classroom.courses.readonly classroom.rosters.readonly` |
+| Student | `openid` only (no name or email) |
+
+What it stores: for teachers, name, email and a keyed hash of the Google account ID; for classes, the class name, a keyed hash of the course ID and a keyed hash of each enrolled student's Google ID; for students, a keyed hash of their Google ID, a made-up nickname and game progress. Raw Google IDs, student names and emails are never stored. The teacher's Google access token (about an hour) is kept only in memory and no refresh token is requested, so after a restart or an hour the teacher signs in with Google again to import or re-read a roster. The hash key is `GOOGLE_DATA_KEY` (`openssl rand -base64 32`). **Set it once and keep it**: changing it means students are not recognised and new student records are made.
+
+Teacher accounts follow the same rule as the key form: a Google account on a known school domain (`k12.xx.us`, `.edu`, or anything in `SCHOOL_DOMAINS`) becomes a teacher account; an existing teacher whose email matches is linked; personal Gmail is refused; any other domain is told to ask for a key first. Add district domains such as `gcpsk12.org` to `SCHOOL_DOMAINS`.
+
+### Google Cloud steps (owner, once)
+
+1. In the Google Cloud console, create a project for Runway Rally and enable the **Google Classroom API**.
+2. **Google Auth Platform > Branding**: app name, support email, the home page `https://YOUR-DOMAIN/`, the privacy policy `https://YOUR-DOMAIN/privacy/`, and `YOUR-DOMAIN` as an authorized domain (verify it in Search Console).
+3. **Audience**: External. While it is in Testing, add the Google accounts you test with as test users.
+4. **Data access**: add the scopes in the table above.
+5. **Clients > Create client**: type Web application, authorized redirect URI `https://YOUR-DOMAIN/google/callback`.
+6. Put the values in `/root/runway-rally/.env` and deploy:
+   ```
+   GOOGLE_CLIENT_ID=...apps.googleusercontent.com
+   GOOGLE_CLIENT_SECRET=...
+   GOOGLE_DATA_KEY=<output of openssl rand -base64 32>
+   ```
+7. When it works with your test accounts, submit the app for verification (the Classroom scopes need it). Google asks for a short unlisted YouTube video showing the sign-in and how each scope is used. Until verified, users see an "unverified app" screen and the app is capped at 100 users.
+8. Each district's Google Workspace admin must allow the app for students under 18 (**Admin console > Security > API controls > App access control**, search for the client ID, mark it trusted or limited). Until they do, students see "Access blocked: Your institution's administrator needs to review Runway Rally".
+
+Tested against a simulated Google (`api/test/google.test.js`: fake keyset, token and Classroom endpoints). Try it with a Google Workspace for Education test domain before a pilot.
+
 ## Phone apps (iPhone and Android)
 
 `mobile/` holds the iPhone and Android apps, built with Capacitor. They carry the student game from `web/` inside the app and talk to this server, so **deploy the server first** (the API now answers the apps' origins, `APP_ORIGINS`, and has `DELETE /api/me` for "Delete my data"). Build steps, store rules and publishing steps are in [mobile/README.md](mobile/README.md).
@@ -161,7 +196,7 @@ The learning design follows well-established findings: start where the student i
 | --- | --- |
 | `POST /api/session` | now also returns `recoveryCode` |
 | `POST /api/session/recover` `{code}` | sign in with a recovery code (10 tries a minute per IP) |
-| `POST /api/recovery-code` | issue a new code; the old one stops working (not for Brightspace students) |
+| `POST /api/recovery-code` | issue a new code; the old one stops working (not for Brightspace or Google students) |
 | `POST /api/placement/start` `{restart?}` | start or resume the skills check |
 | `POST /api/placement/answer` `{taskId, answer, skip?}` | answer or skip; returns the next question or a summary |
 | `POST /api/placement/skip` | do the check later |
