@@ -66,6 +66,10 @@ CREATE TABLE IF NOT EXISTS teachers (
   created_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS classes_teacher_idx ON classes ((data->>'teacherId'));
+-- Per-teacher limits set by the owner. NULL means the server default (TEACHER_MAX_CLASSES,
+-- TEACHER_MAX_STUDENTS).
+ALTER TABLE teachers ADD COLUMN IF NOT EXISTS max_classes integer;
+ALTER TABLE teachers ADD COLUMN IF NOT EXISTS max_students integer;
 
 -- What was deleted, when and by whom (counts only, never student data). Kept as proof that a
 -- school's deletion request was carried out.

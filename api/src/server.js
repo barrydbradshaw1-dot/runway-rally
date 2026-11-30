@@ -102,6 +102,27 @@ export function retentionConfig(env = process.env) {
   };
 }
 
+// How much one teacher key can hold, so the free teacher accounts can't be stretched to a whole
+// school. Only teacher keys are limited: the owner (ADMIN_TOKEN) and Brightspace courses are not.
+// 0 turns a limit off. The owner can give one teacher different numbers in the console.
+export function teacherLimitConfig(env = process.env) {
+  const num = (name, def) => {
+    const v = env[name];
+    if (v === undefined || v === '') return def;
+    const n = Number(v);
+    return Number.isInteger(n) && n >= 0 ? n : def;
+  };
+  return { maxClasses: num('TEACHER_MAX_CLASSES', 5), maxStudents: num('TEACHER_MAX_STUDENTS', 150) };
+}
+// What the owner may set for one teacher: a whole number, or null for the server default.
+const MAX_LIMIT = 100000;
+function cleanLimit(v, label) {
+  if (v === null || v === '') return null;
+  const n = typeof v === 'string' ? Number(v.trim()) : v;
+  if (!Number.isInteger(n) || n < 0 || n > MAX_LIMIT) throw new HttpError(400, `${label} should be a whole number from 0 to ${MAX_LIMIT}, or empty for the default`);
+  return n;
+}
+
 // Nickname filter and real-name check: see nickname.js.
 export function cleanNickname(raw, env = process.env) {
   return checkNickname(raw, { extra: extraBlocklist(env) }).nickname ?? null;
@@ -141,6 +162,23 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
     return Number.isInteger(n) && Math.abs(n) <= 840 ? n : 0;
   };
   const retention = retentionConfig(env);
+  const teacherLimits = teacherLimitConfig(env);
+  // A teacher's limits (their own numbers if the owner set them, else the server's) and what they use.
+  // A limit of 0 (or null) means no limit.
+  const limitsOf = (t) => ({
+    maxClasses: t?.maxClasses ?? teacherLimits.maxClasses,
+    maxStudents: t?.maxStudents ?? teacherLimits.maxStudents,
+  });
+  async function teacherUsage(teacher) {
+    const mine = await store.listClasses({ teacherId: teacher.id });
+    const { maxClasses, maxStudents } = limitsOf(teacher);
+    return {
+      classes: mine.length,
+      students: mine.reduce((n, c) => n + (c.students || 0), 0),
+      maxClasses: maxClasses || null,
+      maxStudents: maxStudents || null,
+    };
+  }
   // Sales targeting data for the owner (see prospects.js and api/tools/build-school-data.mjs).
   const prospects = createProspects(env.PROSPECTS_DATA_DIR ? { dataDir: resolve(env.PROSPECTS_DATA_DIR) } : {});
   // Homework practice: reading a photo of an assignment needs ANTHROPIC_API_KEY (see homework.js).
@@ -271,7 +309,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
     if (/^rt_[A-Za-z0-9_-]{32}$/.test(raw)) {
       const t = await store.getTeacherByKeyHash(sha256('teacher:' + raw));
       if (!t) throw new HttpError(403, 'forbidden');
-      return { role: 'teacher', teacherId: t.id, name: t.name };
+      return { role: 'teacher', teacherId: t.id, name: t.name, maxClasses: t.maxClasses ?? null, maxStudents: t.maxStudents ?? null };
     }
     if (!adminToken) throw new HttpError(503, 'admin access is not configured');
     const given = Buffer.from(raw);
@@ -339,6 +377,16 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       if (!cls || cls.kind !== 'manual') throw new HttpError(404, 'that class code did not match a class. Check it with your teacher');
       if (cls.endsOn && cls.endsOn < isoDay(clock())) throw new HttpError(403, 'that class has ended');
       if (cls.joinOpen === false) throw new HttpError(403, 'that class is not taking new students. Ask your teacher');
+      // a teacher key holds a limited number of students across all its classes
+      if (cls.teacherId) {
+        const teacher = await store.getTeacher(cls.teacherId);
+        if (teacher) {
+          const use = await teacherUsage(teacher);
+          if (use.maxStudents && use.students >= use.maxStudents) {
+            throw new HttpError(403, 'this class is full and cannot take new students right now. Ask your teacher');
+          }
+        }
+      }
       // the same nickname twice would quietly start that student over and give the teacher two rows with one name
       const sameName = (a) => String(a || '').trim().toLowerCase() === nickname.trim().toLowerCase();
       if ((await store.listClass(classCode)).some((s) => sameName(s.nickname))) {
@@ -630,7 +678,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       const who = await requireTeacher(req);
       const common = { retention, policyVersion: POLICY_VERSION };
       if (who.role === 'owner') return send(res, 200, { kind: 'owner', ...common });
-      if (who.role === 'teacher') return send(res, 200, { kind: 'teacher', name: who.name, ...common });
+      if (who.role === 'teacher') return send(res, 200, { kind: 'teacher', name: who.name, usage: await teacherUsage({ id: who.teacherId, ...who }), ...common });
       return send(res, 200, { kind: 'lti', classCode: who.classCode, title: who.title, ...common });
     }
 
@@ -644,7 +692,8 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
           return send(res, 200, { classes: c ? [classOut({ ...c, students: (await store.listClass(c.code)).length })] : [] });
         }
         const list = await store.listClasses(who.role === 'owner' ? { includeUnregistered: true } : { teacherId: who.teacherId });
-        return send(res, 200, { classes: list.map(classOut) });
+        const usage = who.role === 'teacher' ? await teacherUsage({ id: who.teacherId, ...who }) : undefined;
+        return send(res, 200, { classes: list.map(classOut), ...(usage ? { usage } : {}) });
       }
       if (method === 'POST') {
         if (who.role === 'lti') throw new HttpError(403, 'Brightspace courses get their class automatically');
@@ -654,6 +703,15 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         if (body.agree !== true) throw new HttpError(400, 'tick the box to confirm your school has approved Runway Rally and you have read the privacy policy');
         const endsOn = body.endsOn ? cleanDay(body.endsOn) : null;
         if (body.endsOn && !endsOn) throw new HttpError(400, 'the end date should look like 2027-06-01');
+        if (who.role === 'teacher') {
+          const use = await teacherUsage({ id: who.teacherId, ...who });
+          if (use.maxClasses && use.classes >= use.maxClasses) {
+            throw new HttpError(
+              403,
+              `you already have ${use.classes} of ${use.maxClasses} classes, the most your teacher account can have. Delete a class you no longer use to make room, or ask Runway Rally for more`,
+            );
+          }
+        }
         let teacherId = who.role === 'teacher' ? who.teacherId : null;
         if (who.role === 'owner' && body.teacherId) {
           if (!UUID.test(body.teacherId)) throw new HttpError(400, 'unknown teacher');
@@ -683,7 +741,13 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       const who = await requireTeacher(req);
       requireOwner(who);
       if (path === '/api/admin/teachers') {
-        if (method === 'GET') return send(res, 200, { teachers: await store.listTeachers() });
+        if (method === 'GET') {
+          const teachers = (await store.listTeachers()).map((t) => {
+            const { maxClasses, maxStudents } = limitsOf(t);
+            return { ...t, limits: { maxClasses: maxClasses || null, maxStudents: maxStudents || null, custom: t.maxClasses != null || t.maxStudents != null } };
+          });
+          return send(res, 200, { teachers, defaults: { maxClasses: teacherLimits.maxClasses || null, maxStudents: teacherLimits.maxStudents || null } });
+        }
         if (method === 'POST') {
           const body = await readJson(req);
           const name = cleanName(body.name);
@@ -703,6 +767,15 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         if (!(await store.setTeacherKey(id, sha256('teacher:' + key)))) throw new HttpError(404, 'teacher not found');
         await store.addAudit('owner', 'new_teacher_key', { teacherId: id });
         return send(res, 200, { key });
+      }
+      // the owner gives one teacher more (or fewer) classes or students; null goes back to the default
+      if (method === 'PATCH' && !sub) {
+        const body = await readJson(req);
+        const maxClasses = cleanLimit(body.maxClasses ?? null, 'Classes');
+        const maxStudents = cleanLimit(body.maxStudents ?? null, 'Students');
+        if (!(await store.setTeacherLimits(id, { maxClasses, maxStudents }))) throw new HttpError(404, 'teacher not found');
+        await store.addAudit('owner', 'teacher_limits', { teacherId: id, maxClasses, maxStudents });
+        return send(res, 200, { maxClasses, maxStudents });
       }
       if (method === 'DELETE' && !sub) {
         if (!(await store.deleteTeacher(id))) throw new HttpError(404, 'teacher not found');

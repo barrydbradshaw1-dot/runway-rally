@@ -154,7 +154,7 @@ async function classesScreen(notice = '') {
   clearInterval(state.timer);
   state.data = null;
   const owner = state.me?.kind === 'owner';
-  const [{ classes }, teachers] = await Promise.all([api('/api/admin/classes'), owner ? api('/api/admin/teachers').then((r) => r.teachers) : Promise.resolve([])]);
+  const [{ classes, usage }, { teachers, defaults }] = await Promise.all([api('/api/admin/classes'), owner ? api('/api/admin/teachers') : Promise.resolve({ teachers: [], defaults: null })]);
   const teacherName = (id) => teachers.find((t) => t.id === id)?.name || '';
 
   const err = h('p', { class: 'error', role: 'alert' });
@@ -189,6 +189,18 @@ async function classesScreen(notice = '') {
     h('button', { class: 'primary', type: 'submit', text: 'Create class' }),
   );
 
+  // a teacher key holds a limited number of classes and students (the owner and Brightspace have no limit)
+  const ofLimit = (n, max, word) => (max ? `${n} of ${max} ${word}` : `${n} ${word}`);
+  const classesFull = Boolean(usage?.maxClasses && usage.classes >= usage.maxClasses);
+  const studentsFull = Boolean(usage?.maxStudents && usage.students >= usage.maxStudents);
+  const usageLine = usage ? h('p', { class: 'stamp', text: `Using ${ofLimit(usage.classes, usage.maxClasses, 'classes')} · ${ofLimit(usage.students, usage.maxStudents, 'students')}` }) : null;
+  const fullNote = classesFull || studentsFull
+    ? h('div', { class: 'notice', role: 'status' }, h('p', { text: [
+        classesFull ? `You have ${usage.classes} of ${usage.maxClasses} classes, so you can't make another one. Delete a class you no longer use to make room.` : null,
+        studentsFull ? `You have ${usage.students} of ${usage.maxStudents} students, so no new students can join your classes. Delete students who have left to make room.` : null,
+      ].filter(Boolean).join(' ') }))
+    : null;
+
   const rows = classes.map((c) => {
     const assign = owner && c.kind === 'manual'
       ? h('select', { 'aria-label': `Teacher for ${c.code}`, onchange: async (e) => { await api(`/api/admin/class/${encodeURIComponent(c.code)}`, { method: 'PATCH', body: { teacherId: e.target.value || null } }); } }, h('option', { value: '', text: 'No teacher' }), teachers.map((t) => h('option', { value: t.id, text: t.name, selected: t.id === c.teacherId })))
@@ -207,6 +219,21 @@ async function classesScreen(notice = '') {
     );
   });
 
+  // the owner gives one teacher more (or fewer) classes or students; empty means the server default
+  async function editLimits(t) {
+    const ask = (word, now, def) => prompt(`Most ${word} ${t.name} can have. Leave empty for the default (${def || 'no limit'}). 0 means no limit.`, t.maxClasses != null || t.maxStudents != null ? String(now ?? '') : '');
+    const c = ask('classes', t.maxClasses, defaults?.maxClasses);
+    if (c === null) return;
+    const s = ask('students across all their classes', t.maxStudents, defaults?.maxStudents);
+    if (s === null) return;
+    try {
+      await api(`/api/admin/teachers/${t.id}`, { method: 'PATCH', body: { maxClasses: c.trim() || null, maxStudents: s.trim() || null } });
+      await classesScreen(`Limits saved for ${t.name}.`);
+    } catch (ex) {
+      alert(ex.message);
+    }
+  }
+
   const teacherPanel = owner
     ? (() => {
         const tName = h('input', { type: 'text', maxlength: 60, placeholder: "Teacher's name", required: true });
@@ -217,10 +244,11 @@ async function classesScreen(notice = '') {
           'section',
           { class: 'panel', 'aria-labelledby': 't-h' },
           h('h2', { id: 't-h', text: 'Teachers' }),
-          h('p', { class: 'muted', text: 'Each teacher signs in with their own key and sees only their own classes. Keep the admin token to yourself.' }),
+          h('p', { class: 'muted', text: `Each teacher signs in with their own key and sees only their own classes. Keep the admin token to yourself. Each key can hold ${defaults?.maxClasses ? `up to ${defaults.maxClasses} classes` : 'any number of classes'} and ${defaults?.maxStudents ? `${defaults.maxStudents} students` : 'any number of students'} unless you give that teacher their own limits.` }),
           slot,
           teachers.length
-            ? h('div', { class: 'tablewrap' }, h('table', { class: 'plain' }, h('thead', {}, h('tr', {}, h('th', { text: 'Name' }), h('th', { text: 'Classes' }), h('th', { text: '' }))), h('tbody', {}, teachers.map((t) => h('tr', {}, h('td', { text: t.name }), h('td', { text: String(t.classes ?? 0) }), h('td', {},
+            ? h('div', { class: 'tablewrap' }, h('table', { class: 'plain' }, h('thead', {}, h('tr', {}, h('th', { text: 'Name' }), h('th', { text: 'Classes' }), h('th', { text: 'Students' }), h('th', { text: '' }))), h('tbody', {}, teachers.map((t) => h('tr', {}, h('td', { text: t.limits?.custom ? `${t.name} (own limits)` : t.name }), h('td', { text: ofLimit(t.classes ?? 0, t.limits?.maxClasses, '') .trim() }), h('td', { text: ofLimit(t.students ?? 0, t.limits?.maxStudents, '').trim() }), h('td', {},
+                h('button', { text: 'Limits', onclick: () => editLimits(t) }),
                 h('button', { text: 'New key', onclick: async () => { if (!confirm(`Give ${t.name} a new key? Their old key stops working.`)) return; const r = await api(`/api/admin/teachers/${t.id}/key`, { method: 'POST' }); slot.replaceChildren(keyBox(`New key for ${t.name}:`, r.key)); } }),
                 h('button', { class: 'ghost', text: 'Remove', onclick: async () => { if (!confirm(`Remove ${t.name}? Their key stops working. Their classes and students stay, and you can give the classes to another teacher.`)) return; await api(`/api/admin/teachers/${t.id}`, { method: 'DELETE' }); classesScreen(`${t.name} was removed.`); } }),
               ))))))
@@ -232,8 +260,9 @@ async function classesScreen(notice = '') {
     : null;
 
   show(
-    h('div', { class: 'head' }, h('div', {}, h('h1', { text: owner ? 'All classes' : 'Your classes' }), state.me?.name ? h('p', { class: 'stamp', text: `Signed in as ${state.me.name}` }) : null), h('div', { class: 'actions' }, owner ? h('a', { class: 'button ghost', href: '/admin/prospects/', text: 'Sales targets' }) : null, h('button', { class: 'ghost', text: 'Sign out', onclick: signOut }))),
+    h('div', { class: 'head' }, h('div', {}, h('h1', { text: owner ? 'All classes' : 'Your classes' }), state.me?.name ? h('p', { class: 'stamp', text: `Signed in as ${state.me.name}` }) : null, usageLine), h('div', { class: 'actions' }, owner ? h('a', { class: 'button ghost', href: '/admin/prospects/', text: 'Sales targets' }) : null, h('button', { class: 'ghost', text: 'Sign out', onclick: signOut }))),
     notice ? h('div', { class: 'notice', role: 'status' }, h('p', { text: notice })) : null,
+    fullNote,
     h('section', { class: 'panel', 'aria-labelledby': 'c-h' }, h('h2', { id: 'c-h', text: 'Classes' }), classes.length ? h('div', { class: 'tablewrap' }, h('table', { class: 'plain' }, h('thead', {}, h('tr', {}, h('th', { text: 'Name' }), h('th', { text: 'Code' }), h('th', { text: 'Students' }), h('th', { text: 'Status' }), owner ? h('th', { text: 'Teacher' }) : null, h('th', { text: '' }))), h('tbody', {}, rows))) : h('p', { class: 'empty', text: 'No classes yet. Create one below and share its code with your students.' })),
     h('section', { class: 'panel', 'aria-labelledby': 'n-h' }, h('h2', { id: 'n-h', text: 'Create a class' }), h('p', { class: 'muted', text: 'Runway Rally makes a code students type to join, like K7QM-4XPA. Only codes made here work.' }), make),
     teacherPanel,

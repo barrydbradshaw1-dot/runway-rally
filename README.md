@@ -231,6 +231,7 @@ All sounds are made in code with Web Audio (`web/sound.js`): no sound files, not
 
 - **Owner:** whoever holds `ADMIN_TOKEN`. Signs in to `/admin/` with it, adds teachers (each gets a key shown once), issues a teacher a new key, removes a teacher, and sees every class.
 - **Teacher:** signs in with their own key, creates classes, and sees only their own. Removing a teacher ends their access; their classes stay and the owner can hand them to someone else.
+- **Teacher limits:** so free teacher keys can't be stretched across a whole school, each key holds at most `TEACHER_MAX_CLASSES` classes (default 5) and `TEACHER_MAX_STUDENTS` students across all its classes (default 150). Set either in `.env`; 0 turns it off. A teacher sees "Using 3 of 5 classes · 120 of 150 students" in the console. A 6th class is refused with a note to delete one they no longer use; a student joining once the teacher is full is told the class is full and to ask their teacher (students already in keep playing). Deleting a class or a student who left makes room. The owner has no limits and can still make or hand over classes for any teacher. The **Limits** button beside a teacher sets their own numbers (empty goes back to the default, 0 means no limit), and the change is in the audit log. Brightspace courses are not limited.
 - **Deleting a student:** the Delete button on that student's row removes the student, their answers, tasks, sign-in and recovery codes, and family link.
 - **Deleting a class:** type the class code under Class data and press Delete. Every student in it goes with it. This is how to meet a school's deletion request (Georgia's Student Data Privacy Act asks for 45 days).
 - **Audit log:** each deletion, rename, export, retention run and teacher change is logged with counts only, never nicknames. The owner can read it at `GET /api/admin/audit`.
@@ -243,6 +244,7 @@ All sounds are made in code with Web Audio (`web/sound.js`): no sound files, not
 | `GET /api/admin/classes` | any | classes this login can see, with student counts |
 | `POST /api/admin/classes` `{name, endsOn?, agree: true}` | owner, teacher | create a class with a new code; `agree` confirms school approval; the owner may also pass `code` and `teacherId` |
 | `PATCH /api/admin/class/:code` `{name?, endsOn?, joinOpen?, agree?}` | owner, teacher | rename, set the last day, open or close joining, confirm school approval; the owner may set `teacherId` |
+| `PATCH /api/admin/teachers/:id` `{maxClasses, maxStudents}` | owner | one teacher's own limits; `null` means the default, `0` no limit |
 | `PATCH /api/admin/class/:code/student/:id` `{nickname}` | owner, teacher, Brightspace | rename a student (same nickname checks as joining) |
 | `GET /api/admin/class/:code/student/:id/export` | owner, teacher, Brightspace | download everything kept about one student as JSON |
 | `DELETE /api/admin/class/:code/student/:id` | owner, teacher, Brightspace | delete one student |
