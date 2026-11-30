@@ -345,6 +345,7 @@ async function loadState() {
   state.student = r.student;
   state.catalog = r.catalog;
   state.assignments = r.assignments || []; // homework practice the teacher has turned on for the class
+  state.allow = r.allow || { familyLinks: true, selfDelete: true }; // the school can turn these off
 }
 
 async function homeScreen() {
@@ -483,7 +484,8 @@ function signOutScreen() {
 function grownUps(st) {
   const out = h('div', { class: 'stack' });
   const linkBox = h('div', { class: 'stack' });
-  const getLink = h('button', {
+  const allow = state.allow || { familyLinks: true, selfDelete: true };
+  const getLink = !allow.familyLinks ? h('p', { class: 'muted', text: 'Your school has turned off family progress links. Ask your teacher how practice is going.' }) : h('button', {
     text: 'Family progress link',
     onclick: async () => {
       try {
@@ -538,7 +540,9 @@ function grownUps(st) {
             },
           }),
       h('button', { text: 'Redo the skills check', onclick: () => startPlacement(true) }),
-      h('button', { class: 'ghost', text: 'Delete my data', onclick: deleteScreen }),
+      allow.selfDelete
+        ? h('button', { class: 'ghost', text: 'Delete my data', onclick: deleteScreen })
+        : h('p', { class: 'muted', text: 'To delete your data, ask your teacher. Your school handles deleting student data.' }),
       privacyLink(),
     ),
   );

@@ -154,13 +154,16 @@ async function classesScreen(notice = '') {
   clearInterval(state.timer);
   state.data = null;
   const owner = state.me?.kind === 'owner';
-  const [{ classes, usage }, { teachers, defaults }, requests, emailInfo] = await Promise.all([
+  const [{ classes, usage }, { teachers, defaults }, requests, emailInfo, { districts }] = await Promise.all([
     api('/api/admin/classes'),
     owner ? api('/api/admin/teachers') : Promise.resolve({ teachers: [], defaults: null }),
     owner ? api('/api/admin/teacher-requests').catch(() => null) : null,
     owner ? api('/api/admin/emails').catch(() => null) : null,
+    owner ? api('/api/admin/districts') : Promise.resolve({ districts: [] }),
   ]);
   const teacherName = (id) => teachers.find((t) => t.id === id)?.name || '';
+  const districtPick = (label, current, onchange) =>
+    h('select', { 'aria-label': label, onchange }, h('option', { value: '', text: 'No district' }), districts.map((d) => h('option', { value: d.id, text: d.name, selected: d.id === current })));
 
   const err = h('p', { class: 'error', role: 'alert' });
   const name = h('input', { type: 'text', maxlength: 60, placeholder: 'Example: Period 3 Math', required: true });
@@ -168,6 +171,7 @@ async function classesScreen(notice = '') {
   const agree = h('input', { type: 'checkbox', required: true });
   const legacy = owner ? h('input', { type: 'text', maxlength: 20, autocapitalize: 'characters', placeholder: 'Leave empty for a new code' }) : null;
   const who = owner ? h('select', {}, h('option', { value: '', text: 'No teacher yet' }), teachers.map((t) => h('option', { value: t.id, text: t.name }))) : null;
+  const inDistrict = owner && districts.length ? districtPick('District', '', null) : null;
   const make = h(
     'form',
     {
@@ -178,6 +182,7 @@ async function classesScreen(notice = '') {
           const body = { name: name.value, endsOn: ends.value || null, agree: agree.checked };
           if (legacy?.value.trim()) body.code = legacy.value.trim().toUpperCase();
           if (who?.value) body.teacherId = who.value;
+          if (inDistrict?.value) body.districtId = inDistrict.value;
           const r = await api('/api/admin/classes', { method: 'POST', body });
           await classesScreen(`Class created. Share this code with your class: ${r.class.code}`);
         } catch (ex) {
@@ -189,6 +194,7 @@ async function classesScreen(notice = '') {
     h('label', {}, 'Last day of class (optional)', ends),
     owner ? h('label', {}, 'Code students already use (owner only)', legacy) : null,
     owner ? h('label', {}, 'Teacher', who) : null,
+    inDistrict ? h('label', {}, "District (empty: the teacher's district)", inDistrict) : null,
     h('label', { class: 'check' }, agree, h('span', {}, 'My school has approved Runway Rally for this class, and I have read the ', policyLink(), '.')),
     err,
     h('button', { class: 'primary', type: 'submit', text: 'Create class' }),
@@ -220,6 +226,7 @@ async function classesScreen(notice = '') {
       h('td', { text: c.students ?? '' }),
       h('td', { text: [c.kind === 'unregistered' ? 'Not registered, so no one new can join' : c.endsOn ? `Ends ${fmtDay(c.endsOn)}` : c.kind === 'lti' ? 'Brightspace course' : 'No end date', c.kind === 'manual' && !c.joinOpen ? 'closed to new students' : null, c.kind === 'manual' && !c.authorizedAt ? 'school approval not confirmed' : null].filter(Boolean).join(' · ') }),
       owner ? h('td', {}, assign || (c.teacherId ? teacherName(c.teacherId) : '')) : null,
+      owner ? h('td', {}, c.kind === 'unregistered' ? '' : districtPick(`District for ${c.code}`, c.districtId, async (e) => { try { await api(`/api/admin/class/${encodeURIComponent(c.code)}`, { method: 'PATCH', body: { districtId: e.target.value || null } }); } catch (ex) { alert(ex.message); } })) : null,
       h('td', {}, h('button', { text: 'Open', onclick: () => openClass(c.code) }), register, approve),
     );
   });
@@ -264,7 +271,9 @@ async function classesScreen(notice = '') {
           h('p', { class: 'muted', text: `Each teacher signs in with their own key and sees only their own classes. Keep the admin token to yourself. Each key can hold ${defaults?.maxClasses ? `up to ${defaults.maxClasses} classes` : 'any number of classes'} and ${defaults?.maxStudents ? `${defaults.maxStudents} students` : 'any number of students'} unless you give that teacher their own limits.` }),
           slot,
           teachers.length
-            ? h('div', { class: 'tablewrap' }, h('table', { class: 'plain' }, h('thead', {}, h('tr', {}, h('th', { text: 'Name' }), h('th', { text: 'Classes' }), h('th', { text: 'Students' }), h('th', { text: '' }))), h('tbody', {}, teachers.map((t) => h('tr', {}, h('td', {}, t.limits?.custom ? `${t.name} (own limits)` : t.name, h('span', { class: 'sub', text: t.email ? `${t.email}${t.updatesOff ? ' · no updates' : ''}` : 'no email' })), h('td', { text: ofLimit(t.classes ?? 0, t.limits?.maxClasses, '') .trim() }), h('td', { text: ofLimit(t.students ?? 0, t.limits?.maxStudents, '').trim() }), h('td', {},
+            ? h('div', { class: 'tablewrap' }, h('table', { class: 'plain' }, h('thead', {}, h('tr', {}, h('th', { text: 'Name' }), h('th', { text: 'Classes' }), h('th', { text: 'Students' }), districts.length ? h('th', { text: 'District' }) : null, h('th', { text: '' }))), h('tbody', {}, teachers.map((t) => h('tr', {}, h('td', {}, t.limits?.custom ? `${t.name} (own limits)` : t.name, h('span', { class: 'sub', text: t.email ? `${t.email}${t.updatesOff ? ' · no updates' : ''}` : 'no email' })), h('td', { text: ofLimit(t.classes ?? 0, t.limits?.maxClasses, '') .trim() }), h('td', { text: ofLimit(t.students ?? 0, t.limits?.maxStudents, '').trim() }),
+                districts.length ? h('td', {}, districtPick(`District for ${t.name}`, t.districtId, async (e) => { try { const r = await api(`/api/admin/teachers/${t.id}`, { method: 'PATCH', body: { districtId: e.target.value || null } }); await classesScreen(r.classesMoved ? `${t.name}'s ${r.classesMoved === 1 ? 'class is' : r.classesMoved + ' classes are'} now in that district. New classes they make go there too.` : `New classes ${t.name} makes go into that district.`); } catch (ex) { alert(ex.message); } })) : null,
+                h('td', {},
                 h('button', { text: 'Limits', onclick: () => editLimits(t) }),
                 h('button', { text: 'Email', onclick: () => editEmail(t) }),
                 h('button', { text: 'New key', onclick: async () => { if (!confirm(`Give ${t.name} a new key? Their old key stops working.`)) return; const r = await api(`/api/admin/teachers/${t.id}/key`, { method: 'POST' }); slot.replaceChildren(keyBox(`New key for ${t.name}:`, r.key)); } }),
@@ -277,16 +286,68 @@ async function classesScreen(notice = '') {
       })()
     : null;
 
+  const districtPanel = owner
+    ? (() => {
+        const dName = h('input', { type: 'text', maxlength: 100, placeholder: 'Example: Gwinnett County Public Schools', required: true });
+        const dErr = h('p', { class: 'error', role: 'alert' });
+        const setting = async (d, body, done) => {
+          try {
+            await api(`/api/admin/districts/${d.id}`, { method: 'PATCH', body });
+            await classesScreen(done);
+          } catch (ex) {
+            alert(ex.message);
+          }
+        };
+        const deleteData = async (d) => {
+          const typed = prompt(`This deletes all ${d.classes ?? 0} classes in ${d.name}, with all ${d.students ?? 0} of their students and every answer, for good. Use it when the district's agreement ends or it asks for its data to be deleted. Type the district's name to confirm:`, '');
+          if (typed === null) return;
+          try {
+            const r = await api(`/api/admin/districts/${d.id}/data`, { method: 'DELETE', body: { confirm: typed } });
+            await classesScreen(`Deleted ${r.deleted.classes} classes and ${r.deleted.students} students from ${d.name}. The audit log records it.`);
+          } catch (ex) {
+            alert(ex.message);
+          }
+        };
+        const remove = async (d) => {
+          if (!confirm(`Remove ${d.name}? Its classes and students stay, without a district. To delete their data, use Delete all data first.`)) return;
+          await api(`/api/admin/districts/${d.id}`, { method: 'DELETE' });
+          await classesScreen(`${d.name} was removed.`);
+        };
+        return h(
+          'section',
+          { class: 'panel', 'aria-labelledby': 'dist-h' },
+          h('h2', { id: 'dist-h', text: 'Districts' }),
+          h('p', { class: 'muted', text: "Put each school district's classes in its district, so you can find and delete one district's data together when its agreement ends. A district can also turn off family progress links and students deleting their own data, for all its classes. Classes a teacher makes go into the teacher's district. For Brightspace, add \"districtId\" to that platform in LTI_PLATFORMS so its courses are tagged on launch." }),
+          districts.length
+            ? h('div', { class: 'tablewrap' }, h('table', { class: 'plain' },
+                h('thead', {}, h('tr', {}, h('th', { text: 'District' }), h('th', { text: 'Classes' }), h('th', { text: 'Students' }), h('th', { text: 'Family links' }), h('th', { text: 'Students delete own data' }), h('th', { text: '' }))),
+                h('tbody', {}, districts.map((d) => h('tr', {},
+                  h('td', { text: d.name }),
+                  h('td', { text: d.classes ?? 0 }),
+                  h('td', { text: d.students ?? 0 }),
+                  h('td', {}, h('button', { class: 'ghost small', 'aria-pressed': d.familyLinks ? 'true' : 'false', text: d.familyLinks ? 'Allowed' : 'Off', onclick: () => setting(d, { familyLinks: !d.familyLinks }, d.familyLinks ? `Family progress links are off for every class in ${d.name}. Links families already have stop working.` : `Family progress links are allowed again in ${d.name}.`) })),
+                  h('td', {}, h('button', { class: 'ghost small', 'aria-pressed': d.selfDelete ? 'true' : 'false', text: d.selfDelete ? 'Allowed' : 'Off', onclick: () => setting(d, { selfDelete: !d.selfDelete }, d.selfDelete ? `Students in ${d.name} can no longer delete their own data; their teacher or you can.` : `Students in ${d.name} can delete their own data again.`) })),
+                  h('td', {}, h('button', { class: 'danger', text: 'Delete all data', onclick: () => deleteData(d) }), h('button', { class: 'ghost', text: 'Remove', onclick: () => remove(d) })),
+                ))),
+              ))
+            : h('p', { class: 'empty', text: 'No districts yet.' }),
+          h('form', { class: 'row', onsubmit: async (e) => { e.preventDefault(); try { const r = await api('/api/admin/districts', { method: 'POST', body: { name: dName.value } }); await classesScreen(`${r.district.name} was added. Pick it beside its teachers and classes.`); } catch (ex) { dErr.textContent = ex.message; } } }, dName, h('button', { class: 'primary', type: 'submit', text: 'Add district' })),
+          dErr,
+        );
+      })()
+    : null;
+
   show(
     h('div', { class: 'head' }, h('div', {}, h('h1', { text: owner ? 'All classes' : 'Your classes' }), state.me?.name ? h('p', { class: 'stamp', text: `Signed in as ${state.me.name}` }) : null, usageLine), h('div', { class: 'actions' }, owner ? h('a', { class: 'button ghost', href: '/admin/prospects/', text: 'Sales targets' }) : null, h('button', { class: 'ghost', text: 'Sign out', onclick: signOut }))),
     notice ? h('div', { class: 'notice', role: 'status' }, h('p', { text: notice })) : null,
     fullNote,
-    h('section', { class: 'panel', 'aria-labelledby': 'c-h' }, h('h2', { id: 'c-h', text: 'Classes' }), classes.length ? h('div', { class: 'tablewrap' }, h('table', { class: 'plain' }, h('thead', {}, h('tr', {}, h('th', { text: 'Name' }), h('th', { text: 'Code' }), h('th', { text: 'Students' }), h('th', { text: 'Status' }), owner ? h('th', { text: 'Teacher' }) : null, h('th', { text: '' }))), h('tbody', {}, rows))) : h('p', { class: 'empty', text: 'No classes yet. Create one below and share its code with your students.' })),
+    h('section', { class: 'panel', 'aria-labelledby': 'c-h' }, h('h2', { id: 'c-h', text: 'Classes' }), classes.length ? h('div', { class: 'tablewrap' }, h('table', { class: 'plain' }, h('thead', {}, h('tr', {}, h('th', { text: 'Name' }), h('th', { text: 'Code' }), h('th', { text: 'Students' }), h('th', { text: 'Status' }), owner ? h('th', { text: 'Teacher' }) : null, owner ? h('th', { text: 'District' }) : null, h('th', { text: '' }))), h('tbody', {}, rows))) : h('p', { class: 'empty', text: 'No classes yet. Create one below and share its code with your students.' })),
     h('section', { class: 'panel', 'aria-labelledby': 'n-h' }, h('h2', { id: 'n-h', text: 'Create a class' }), h('p', { class: 'muted', text: 'Runway Rally makes a code students type to join, like K7QM-4XPA. Only codes made here work.' }), make),
     owner ? requestsPanel(requests) : null,
     teacherPanel,
     owner ? emailPanel(emailInfo) : null,
     !owner && state.me?.kind === 'teacher' && state.me.email ? updatesPanel() : null,
+    districtPanel,
     h('section', { class: 'panel' }, h('h2', { text: 'How long data is kept' }), retentionNote(), h('p', { class: 'muted' }, 'Read the full ', policyLink(), ', or the ', h('a', { href: '/faq/', target: '_blank', rel: 'noopener', text: 'teacher FAQ' }), '.')),
   );
 }
@@ -362,7 +423,7 @@ async function deleteStudent(s) {
 }
 
 function managePanel() {
-  const { classCode, endsOn, kind, joinOpen, authorizedAt, spanish } = state.data;
+  const { classCode, endsOn, kind, joinOpen, authorizedAt, spanish, familyLinks, selfDelete, allow } = state.data;
   const toggle = h('button', {
     text: joinOpen ? 'Close to new students' : 'Open to new students',
     onclick: async () => {
@@ -401,6 +462,34 @@ function managePanel() {
         spanishToggle,
       )
     : null;
+  // Family progress links and "Delete my data" in the student app. A district can turn them off for all its classes.
+  const districtName = allow?.district?.name;
+  const switchRow = (key, on, districtOn, label, onText, offText) => {
+    if (kind === 'unregistered') return null;
+    if (districtOn === false) return h('div', { class: 'row' }, h('p', { text: `${label}: turned off by ${districtName || 'your district'} for all its classes.` }));
+    return h(
+      'div',
+      { class: 'row' },
+      h('p', { text: on ? onText : offText }),
+      h('button', {
+        text: on ? `Turn off ${label.toLowerCase()}` : `Turn on ${label.toLowerCase()}`,
+        onclick: async () => {
+          try {
+            await api(`/api/admin/class/${encodeURIComponent(classCode)}`, { method: 'PATCH', body: { [key]: !on } });
+            await reload();
+          } catch (e) {
+            alert(e.message);
+          }
+        },
+      }),
+    );
+  };
+  const familyRow = switchRow('familyLinks', familyLinks !== false, allow?.district?.familyLinks, 'Family links',
+    'Family links are on: under For grown-ups, a student can make a private read-only progress link for their family.',
+    'Family links are off: students cannot make progress links, and links already made stop working.');
+  const selfDeleteRow = switchRow('selfDelete', selfDelete !== false, allow?.district?.selfDelete, 'Self-delete',
+    'Self-delete is on: a student can delete their own data under For grown-ups by typing their nickname.',
+    'Self-delete is off: students are told to ask you. You can still delete any student here.');
   const approval = kind === 'manual'
     ? authorizedAt
       ? h('p', { class: 'muted', text: `School approval confirmed ${new Date(authorizedAt).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' })}.` })
@@ -426,6 +515,9 @@ function managePanel() {
     h('h2', { id: 'd-h', text: 'Class data' }),
     joining,
     spanishRow,
+    familyRow,
+    selfDeleteRow,
+    districtName ? h('p', { class: 'muted', text: `This class is in ${districtName}.` }) : null,
     kind === 'manual' ? h('div', { class: 'row' }, h('label', {}, 'Last day of class', end), save) : null,
     approval,
     retentionNote(),

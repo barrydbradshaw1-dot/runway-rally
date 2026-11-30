@@ -428,3 +428,109 @@ test('config rejects insecure platform URLs', async () => {
   assert.throws(() => loadLtiConfig({ LTI_PLATFORMS: JSON.stringify([base]) }), /LTI_TOOL_URL/);
   assert.equal(loadLtiConfig({}).enabled, false);
 });
+
+// ---------- Brightspace IDs are never stored as they are ----------
+const RAW = ['stu-1', 'course-9', 'rl-1', 'https://lms.test/nrps', 'https://lms.test/lineitems'];
+async function storedText(store) {
+  const classes = await store.listClasses();
+  const students = await store.listLtiStudents();
+  return JSON.stringify({ classes, students });
+}
+
+test('a launch stores only hashes and encrypted copies of the Brightspace user, course and service addresses', () =>
+  withApp(async ({ launch, api, store, lti, platform }) => {
+    const a = await launch({ sub: 'stu-1' });
+    const token = tokenFrom(a.res);
+    const started = await api('/api/commission/start', { method: 'POST', token, body: { theme: 'runway' } });
+    let task = started.json.task;
+    for (let n = 0; n < 5; n++) {
+      await api('/api/answer', { method: 'POST', token, body: { taskId: task.id, answer: '99999' } });
+      const r = await api('/api/answer', { method: 'POST', token, body: { taskId: task.id, answer: '99999' } });
+      if (r.json.next) task = r.json.next;
+    }
+    await lti.settle();
+    assert.equal(platform.scores.length, 1, 'the grade still reaches the gradebook with the real user id');
+    assert.equal(platform.scores[0].body.userId, 'stu-1');
+
+    const text = await storedText(store);
+    for (const raw of RAW) assert.ok(!text.includes(raw), `${raw} must not be stored as it is`);
+    const [s] = await store.listLtiStudents();
+    assert.match(s.lti.ltiKey, /^[0-9a-f]{64}$/);
+    assert.match(s.lti.subSealed, /^v1\./);
+    assert.ok(!('sub' in s.lti) && !('contextId' in s.lti));
+    // the export a teacher downloads for a parent has no readable Brightspace ID either
+    const exported = JSON.stringify(s);
+    assert.ok(!exported.includes('stu-1'));
+  }));
+
+test('students and courses saved before IDs were protected are upgraded, keep their progress and still get grades', async () => {
+  const KEY = Buffer.alloc(32, 7).toString('base64');
+  const ctx = await boot({ LTI_DATA_KEY: KEY });
+  try {
+    const { store, lti, launch, api, platform } = ctx;
+    // an old-style course and student, as earlier versions wrote them
+    const { createHash } = await import('node:crypto');
+    const legacyKey = createHash('sha256').update(`${ISS}|${DEP}|course-9|stu-1`).digest('hex');
+    const code = 'LTI-' + createHash('sha256').update(`${ISS}|${DEP}|course-9`).digest('hex').slice(0, 8).toUpperCase();
+    await store.upsertClass(code, { kind: 'lti', iss: ISS, clientId: CLIENT, deploymentId: DEP, contextId: 'course-9', contextTitle: 'Algebra Support', nrpsUrl: 'https://lms.test/nrps', agsLineitems: 'https://lms.test/lineitems', lineitems: { 'rl-1': 'https://lms.test/lineitems/77' } });
+    const { newStudent } = await import('../src/logic.js');
+    const old = newStudent({ id: '11111111-1111-4111-8111-111111111111', classCode: code, nickname: 'Designer 1234' });
+    old.lti = { ltiKey: legacyKey, iss: ISS, clientId: CLIENT, deploymentId: DEP, sub: 'stu-1', contextId: 'course-9', resourceLinkId: 'rl-1', ags: { lineitem: null, lineitems: 'https://lms.test/lineitems', scope: [SCORE, LINEITEM] } };
+    old.stats.answered = 12;
+    await store.createStudent(old, 'x'.repeat(64));
+
+    const r = await lti.upgradeStoredIds();
+    assert.deepEqual(r, { classes: 1, students: 1 });
+    const text = await storedText(store);
+    for (const raw of RAW) assert.ok(!text.includes(raw), `${raw} must be gone after the upgrade`);
+    assert.deepEqual(await lti.upgradeStoredIds(), { classes: 0, students: 0 }, 'running it again changes nothing');
+
+    // the student launches again: same student, same progress
+    const a = await launch({ sub: 'stu-1' });
+    const st = await api('/api/state', { token: tokenFrom(a.res) });
+    assert.equal(st.json.student.nickname, 'Designer 1234');
+    assert.equal(st.json.student.stats.answered, 12);
+    assert.equal((await store.listLtiStudents()).length, 1, 'no second copy of the student');
+
+    // a grade goes to the grade column the course already had (no new column)
+    const upgraded = (await store.listLtiStudents())[0];
+    const out = await lti.postScore(upgraded);
+    assert.equal(out.posted, true);
+    assert.equal(platform.lineItemsCreated, 0);
+    assert.equal(platform.scores.at(-1).body.userId, 'stu-1');
+
+    // the roster still counts who has launched
+    const summary = await lti.rosterSummary(code, await store.listClass(code));
+    assert.deepEqual(summary, { enrolled: 5, launched: 1, notLaunched: 4 });
+  } finally {
+    ctx.server.close();
+    if (ctx.store.close) await ctx.store.close();
+  }
+});
+
+test('a student saved before the upgrade who launches before it ran is still found by the old hash', () =>
+  withApp(async ({ store, launch, api }) => {
+    const { createHash } = await import('node:crypto');
+    const { newStudent } = await import('../src/logic.js');
+    const code = 'LTI-' + createHash('sha256').update(`${ISS}|${DEP}|course-9`).digest('hex').slice(0, 8).toUpperCase();
+    const old = newStudent({ id: '22222222-2222-4222-8222-222222222222', classCode: code, nickname: 'Designer 4321' });
+    old.lti = { ltiKey: createHash('sha256').update(`${ISS}|${DEP}|course-9|stu-1`).digest('hex'), iss: ISS, clientId: CLIENT, deploymentId: DEP, sub: 'stu-1', contextId: 'course-9' };
+    await store.createStudent(old, 'y'.repeat(64));
+    const a = await launch({ sub: 'stu-1' });
+    const st = await api('/api/state', { token: tokenFrom(a.res) });
+    assert.equal(st.json.student.nickname, 'Designer 4321');
+    const [s] = await store.listLtiStudents();
+    assert.ok(!('sub' in s.lti), 'the launch rewrote it without the raw id');
+  }));
+
+test('a Brightspace platform with a districtId tags its courses with that district', async () => {
+  const ctx = await boot({}, { districtId: '33333333-3333-4333-8333-333333333333' });
+  try {
+    const a = await ctx.launch({ sub: 'stu-1' });
+    const code = (await ctx.api('/api/state', { token: tokenFrom(a.res) })).json.student.classCode;
+    assert.equal((await ctx.store.getClass(code)).districtId, '33333333-3333-4333-8333-333333333333');
+  } finally {
+    ctx.server.close();
+    if (ctx.store.close) await ctx.store.close();
+  }
+});

@@ -2,6 +2,7 @@
 import { createHash, createHmac, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { b64u } from './jwt.js';
+import { dataKeyFrom, makeProtector } from './protect.js';
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
@@ -42,6 +43,9 @@ function loadPlatforms(env) {
       audience: p.audience || p.tokenUrl, // Brightspace publishes a separate "OAuth2 Audience"
       deploymentIds: p.deploymentIds,
       serviceOrigins: origins, // NRPS and AGS URLs must live on one of these origins
+      // optional: the district (made in the owner's console) that this Brightspace belongs to, so its
+      // courses are tagged with that district and follow the district's settings
+      districtId: typeof p.districtId === 'string' && /^[0-9a-f-]{36}$/.test(p.districtId) ? p.districtId : null,
     };
   });
 }
@@ -72,6 +76,9 @@ export function loadLtiConfig(env = process.env) {
   const secret = env.LTI_SESSION_SECRET ? Buffer.from(env.LTI_SESSION_SECRET) : randomBytes(32);
   const mac = (s) => createHmac('sha256', secret).update(s).digest();
 
+  // Brightspace user and course IDs are stored only as keyed hashes and encrypted copies (protect.js).
+  const protect = makeProtector(dataKeyFrom(env, env.LTI_PRIVATE_KEY_B64 || env.LTI_PRIVATE_KEY ? privateKey : null));
+
   const scoreMode = env.LTI_SCORE_MODE === 'mastery' ? 'mastery' : 'completion';
   const storeNames = env.LTI_STORE_NAMES === '1';
 
@@ -84,6 +91,7 @@ export function loadLtiConfig(env = process.env) {
     kid,
     scoreMode,
     storeNames,
+    protect,
     frameAncestors: [...new Set(platforms.flatMap((p) => [new URL(p.issuer).origin, new URL(p.authUrl).origin]))],
 
     findPlatform(issuer, clientId) {

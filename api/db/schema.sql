@@ -100,3 +100,16 @@ CREATE TABLE IF NOT EXISTS audit_log (
 CREATE INDEX IF NOT EXISTS events_at_idx ON events (at);
 CREATE INDEX IF NOT EXISTS tasks_created_idx ON tasks (created_at);
 CREATE INDEX IF NOT EXISTS students_updated_idx ON students (updated_at);
+
+-- Districts (made by the owner). A class belongs to at most one district (classes.data->>'districtId'),
+-- so one district's data can be found and deleted together when its agreement ends. A district can
+-- also turn off family progress links and students deleting their own data for all its classes.
+CREATE TABLE IF NOT EXISTS districts (
+  id          uuid PRIMARY KEY,
+  name        text NOT NULL,
+  data        jsonb NOT NULL DEFAULT '{}',
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS classes_district_idx ON classes ((data->>'districtId'));
+-- New classes a teacher makes go into the teacher's district.
+ALTER TABLE teachers ADD COLUMN IF NOT EXISTS district_id uuid;
