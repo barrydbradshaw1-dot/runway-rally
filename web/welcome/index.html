@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#6a4cff" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="description" content="Runway Rally is free math practice for grades 6 to 8. Students solve math commissions and earn pieces for their own anime designer. Free for teachers." />
+    <title>Welcome to Runway Rally</title>
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/welcome/welcome.css" />
+  </head>
+  <body class="welcome">
+    <!--
+      The welcome page: what Runway Rally is, with a little celebration. Static on purpose, so the
+      buttons work without JavaScript. welcome.js only adds the designers on the runway and the
+      sparkles. It sends nothing to the server and stores nothing.
+    -->
+    <div class="sky" id="sky" aria-hidden="true"></div>
+
+    <main>
+      <section class="hero">
+        <img class="logo" src="/icons/icon.svg" alt="" width="72" height="72" />
+        <p class="kicker">✦ Free math practice for grades 6 to 8 ✦</p>
+        <h1 class="title"><span>Welcome to</span> <span class="shine">Runway Rally!</span></h1>
+        <p class="tagline">Design fashion. Earn it with math.</p>
+
+        <div class="runway" id="runway" role="img" aria-label="Three anime designers walking a runway in outfits they earned with math">
+          <div class="spot spot-l" aria-hidden="true"></div>
+          <div class="spot spot-r" aria-hidden="true"></div>
+          <div class="models" id="models"></div>
+          <div class="stage" aria-hidden="true"></div>
+        </div>
+
+        <div class="choose">
+          <a class="button primary big" href="/">I'm a student: start playing</a>
+          <a class="button big teacher" href="/teachers/">I'm a teacher: get a free key</a>
+        </div>
+        <button type="button" class="ghost celebrate" id="celebrate" hidden>✨ Celebrate again</button>
+      </section>
+
+      <section class="how" aria-labelledby="how-title">
+        <h2 id="how-title">How it works</h2>
+        <div class="steps">
+          <div class="card step">
+            <span class="emoji" aria-hidden="true">🧮</span>
+            <h3>Solve math commissions</h3>
+            <p>Fractions, ratios, percents and more from grades 6 to 8, with hints and step-by-step help when an answer is wrong.</p>
+          </div>
+          <div class="card step">
+            <span class="emoji" aria-hidden="true">🧥</span>
+            <h3>Earn new pieces</h3>
+            <p>Jackets, sneakers, hats, capes and crowns go straight onto a designer you create yourself.</p>
+          </div>
+          <div class="card step">
+            <span class="emoji" aria-hidden="true">📈</span>
+            <h3>Grow your skills</h3>
+            <p>It starts where you are, brings back what you missed, and moves you up as you master each skill.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="card teachers" aria-labelledby="teachers-title">
+        <h2 id="teachers-title">For teachers</h2>
+        <p>Runway Rally is free for teachers. Sign up with your school email, make a class, and share its code. Students join with the class code and a nickname, with no email needed.</p>
+        <p>Your console shows each student's skills, who needs help, and suggested small groups. Spanish help is built in.</p>
+        <p class="links"><a class="button primary" href="/teachers/">Get a free teacher key</a> <a class="button" href="/faq/">Teacher FAQ</a></p>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <p><a href="/faq/">FAQ</a> · <a href="/support/">Help and support</a> · <a href="/privacy/">Privacy policy</a></p>
+      <p class="muted">Runway Rally is made by Nexus Data Engineering in Georgia.</p>
+    </footer>
+
+    <script type="module" src="/welcome/welcome.js"></script>
+  </body>
+</html>
