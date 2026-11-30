@@ -76,9 +76,9 @@ function requestForm() {
   show(
     h('h1', { text: 'Get a free teacher key' }),
     h('p', { text: 'Runway Rally is free for teachers. Fill this in and we email your key, usually within a minute when you use your school email address.' }),
-    h('ol', {}, h('li', { text: 'Use your school email. Addresses like name@yourdistrict.k12.ga.us get a key right away.' }), h('li', { text: 'Personal addresses (Gmail and the like) are welcome, but a person checks those first.' }), h('li', { text: 'Students never need an email: they join with your class code and a nickname.' })),
+    h('ol', {}, h('li', { text: 'Use your school email. Addresses like name@yourdistrict.k12.ga.us get a key right away.' }), h('li', { text: 'Gmail and other personal email can\'t get a key. If your district uses its own email domain, a person checks it first.' }), h('li', { text: 'Students never need an email: they join with your class code and a nickname.' })),
     form,
-    h('p', { class: 'muted' }, 'Lost your key? ', h('a', { href: '#lost', onclick: (e) => { e.preventDefault(); lostForm(); }, text: 'Get a new one' }), ' · ', h('a', { href: '/privacy/', text: 'Privacy policy' })),
+    h('p', { class: 'muted' }, 'Lost your key? ', h('a', { href: '#lost', onclick: (e) => { e.preventDefault(); lostForm(); }, text: 'Get a new one' }), ' · ', h('a', { href: '/faq/', text: 'Questions? Read the FAQ' }), ' · ', h('a', { href: '/privacy/', text: 'Privacy policy' })),
   );
 }
 
@@ -135,7 +135,7 @@ function linkAction(kind, token) {
         const msg = {
           'key-sent': ['Your key is on its way', 'We emailed your teacher key with how to start. Then open the teacher console and paste it.'],
           'new-key': ['Your new key is on its way', 'We emailed your new teacher key. Your old one no longer works.'],
-          review: ['Thanks, your email is confirmed', "A person looks at requests from addresses that aren't school districts. You'll get an email when your key is ready."],
+          review: ['Thanks, your email is confirmed', "We don't know your school's email domain yet, so a person checks it first. You'll get an email when your key is ready."],
           exists: ['You already have a key', 'This email already has a teacher account.'],
         }[r.result] || ['Done', ''];
         show(h('h1', { text: msg[0] }), h('p', { class: 'done', text: msg[1] }), r.result === 'exists' ? h('p', {}, h('a', { href: '#lost', onclick: (e) => { e.preventDefault(); lostForm(); }, text: 'Get a new key' })) : h('p', {}, h('a', { href: '/admin/', text: 'Open the teacher console' })));

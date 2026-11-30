@@ -283,3 +283,5 @@ button.danger { background: var(--danger); color: #fff; }
 .card.goal.met { background: linear-gradient(135deg, #fff8e4, #fff0fa); }
 .goal-banner { border-color: var(--gold); }
 @media (prefers-reduced-motion: reduce) { .nudge { animation: none; outline: 3px solid var(--gold); } }
+.policy h3 { margin: 6px 0 -6px; font-size: 1rem; }
+.policy ol { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }

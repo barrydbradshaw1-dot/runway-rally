@@ -137,7 +137,7 @@ function loginScreen(msg = '') {
     err,
     go,
   );
-  show(h('div', { class: 'login stack' }, h('h1', { text: 'Teacher console' }), h('p', { class: 'muted', text: 'See who is learning, who is stuck, and where to pull a small group.' }), h('div', { class: 'card' }, form), h('p', { class: 'muted' }, policyLink('Privacy policy'))));
+  show(h('div', { class: 'login stack' }, h('h1', { text: 'Teacher console' }), h('p', { class: 'muted', text: 'See who is learning, who is stuck, and where to pull a small group.' }), h('div', { class: 'card' }, form), h('p', { class: 'muted' }, h('a', { href: '/faq/', target: '_blank', rel: 'noopener', text: 'Teacher FAQ' }), ' · ', policyLink('Privacy policy'))));
 }
 
 function retentionNote() {
@@ -287,7 +287,7 @@ async function classesScreen(notice = '') {
     teacherPanel,
     owner ? emailPanel(emailInfo) : null,
     !owner && state.me?.kind === 'teacher' && state.me.email ? updatesPanel() : null,
-    h('section', { class: 'panel' }, h('h2', { text: 'How long data is kept' }), retentionNote(), h('p', { class: 'muted' }, 'Read the full ', policyLink(), '.')),
+    h('section', { class: 'panel' }, h('h2', { text: 'How long data is kept' }), retentionNote(), h('p', { class: 'muted' }, 'Read the full ', policyLink(), ', or the ', h('a', { href: '/faq/', target: '_blank', rel: 'noopener', text: 'teacher FAQ' }), '.')),
   );
 }
 
@@ -981,14 +981,14 @@ function requestsPanel(data) {
       h('td', {}, r.email, h('span', { class: 'sub', text: r.why || '' })),
       h('td', { text: r.grade ? (r.grade === 'Other' ? 'Other' : `Grade ${r.grade}`) : '' }),
       h('td', {}, REQ_STATUS[r.status] || r.status, h('span', { class: 'sub', text: [when(r.createdAt), r.auto ? 'automatic' : null, r.mailOff ? 'email was off, no link sent' : null].filter(Boolean).join(' · ') })),
-      h('td', {}, buttons ? [h('button', { text: 'Approve', disabled: !data.email.on, onclick: () => act(r, 'approve') }), h('button', { class: 'ghost', text: 'Turn down', onclick: () => act(r, 'deny') })] : null),
+      h('td', {}, buttons ? [r.emailKind === 'personal' ? null : h('button', { text: 'Approve', disabled: !data.email.on, onclick: () => act(r, 'approve') }), h('button', { class: 'ghost', text: 'Turn down', onclick: () => act(r, 'deny') })] : null),
     );
   const table = (rows, buttons) => h('div', { class: 'tablewrap' }, h('table', { class: 'plain' }, h('thead', {}, h('tr', {}, ['Teacher', 'Email', 'Grade', 'Status', ''].map((t) => h('th', { text: t })))), h('tbody', {}, rows.map((r) => row(r, buttons)))));
   return h(
     'section',
     { class: 'panel', 'aria-labelledby': 'r-h' },
     h('h2', { id: 'r-h', text: open.length ? `Teacher requests (${open.length} open)` : 'Teacher requests' }),
-    h('p', { class: 'muted' }, 'Teachers ask at ', h('a', { href: '/teachers/', target: '_blank', rel: 'noopener', text: '/teachers/' }), '. ', data.email.autoApprove ? 'School addresses (k12 districts, .edu and your SCHOOL_DOMAINS list) get their key by email as soon as they confirm. Others wait here for you.' : 'Every request waits here for you (TEACHER_AUTO_APPROVE=0).', data.email.signupOpen ? '' : ' The form is closed (TEACHER_SIGNUP=0).'),
+    h('p', { class: 'muted' }, 'Teachers ask at ', h('a', { href: '/teachers/', target: '_blank', rel: 'noopener', text: '/teachers/' }), '. ', data.email.autoApprove ? 'School addresses (k12 districts, .edu and your SCHOOL_DOMAINS list) get their key by email as soon as they confirm. Gmail and other personal email is refused at the form. ' + (data.email.schoolListOnly ? 'Other domains are refused too (TEACHER_SCHOOL_LIST_ONLY=1).' : 'Other addresses (often a district\'s own domain) wait here for you.') : 'Every request waits here for you (TEACHER_AUTO_APPROVE=0).', data.email.signupOpen ? '' : ' The form is closed (TEACHER_SIGNUP=0).'),
     data.email.on ? null : h('p', { class: 'notice', text: "Email isn't set up yet, so no links or keys can be sent. Requests still show here. See README, Teacher sign-up and email." }),
     open.length ? table(open, true) : h('p', { class: 'empty', text: 'Nothing waiting.' }),
     recent.length ? h('details', {}, h('summary', { text: 'Recently handled' }), table(recent, false)) : null,

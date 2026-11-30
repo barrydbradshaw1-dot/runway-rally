@@ -34,7 +34,7 @@ import {
   setLook,
 } from './logic.js';
 import { createProspects, buildPitch } from './prospects.js';
-import { emailConfig, makeMailer, cleanEmail, emailKey, classifyEmail, emails, linkSecret, unsubToken, readUnsubToken, GRADES } from './teacher-signup.js';
+import { emailConfig, makeMailer, cleanEmail, emailKey, classifyEmail, emails, linkSecret, unsubToken, readUnsubToken, GRADES, PERSONAL_EMAIL_MESSAGE, UNKNOWN_SCHOOL_MESSAGE } from './teacher-signup.js';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -502,6 +502,9 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         if (teacher && sendMail && !(await tooMany(email))) await startRekey(teacher);
         return done();
       }
+      // keys go to school addresses only: Gmail and other personal email is refused here, with a reason
+      if (cls.kind === 'personal') throw new HttpError(400, PERSONAL_EMAIL_MESSAGE);
+      if (cls.kind === 'other' && mail.schoolListOnly) throw new HttpError(400, UNKNOWN_SCHOOL_MESSAGE);
       const name = cleanName(body.name);
       const school = cleanName(body.school, 100);
       const grade = GRADES.includes(String(body.grade)) ? String(body.grade) : null;
@@ -1061,7 +1064,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       requireOwner(await requireTeacher(req));
       if (method === 'GET' && path === '/api/admin/teacher-requests') {
         const requests = (await store.listTeacherRequests(200)).filter((r) => r.kind === 'signup').map(requestOut);
-        return send(res, 200, { requests, email: { on: Boolean(sendMail), autoApprove: mail.autoApprove, signupOpen: mail.signupOpen } });
+        return send(res, 200, { requests, email: { on: Boolean(sendMail), autoApprove: mail.autoApprove, signupOpen: mail.signupOpen, schoolListOnly: mail.schoolListOnly } });
       }
       const m = /^\/api\/admin\/teacher-requests\/([0-9a-f-]{36})\/(approve|deny)$/.exec(path);
       if (method !== 'POST' || !m) throw new HttpError(404, 'not found');
@@ -1071,6 +1074,8 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         if (r.status !== 'unconfirmed' && r.status !== 'review') throw new HttpError(409, 'that request was already handled');
         const at = iso(clock());
         if (m[2] === 'approve') {
+          // requests sent before personal email was refused can still be in the queue
+          if (r.emailKind === 'personal') throw new HttpError(409, 'keys go to school email addresses only, so this one can only be turned down');
           const teacher = await giveKey(r, 'owner');
           const saved = await store.updateTeacherRequest(r.id, { status: 'approved', teacherId: teacher.id, tokenHash: null, decidedAt: at });
           return send(res, 200, { request: requestOut(saved) });

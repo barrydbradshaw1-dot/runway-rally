@@ -57,6 +57,11 @@ test('which addresses get a key on their own', () => {
   assert.equal(classifyEmail('a@mail.fultonschools.org', c).kind, 'school');
   assert.equal(classifyEmail('a@notfultonschools.org', c).kind, 'other');
   assert.equal(classifyEmail('a@gmail.com', c).kind, 'personal');
+  assert.equal(classifyEmail('a@hotmail.co.uk', c).kind, 'personal');
+  assert.equal(classifyEmail('a@gcpsk12.org', c).kind, 'other');
+  assert.equal(classifyEmail('a@myisp.example', { personalDomains: ['myisp.example'] }).kind, 'personal');
+  // a school list entry wins over the personal list
+  assert.equal(classifyEmail('a@gmail.com', { schoolDomains: ['gmail.com'] }).kind, 'school');
   assert.equal(classifyEmail('a@k12.ga.us.evil.com', c).kind, 'other');
   assert.equal(classifyEmail('a@x.spam.example', c).kind, 'blocked');
   assert.equal(cleanEmail(' Lee@Gwinnett.K12.GA.US '), 'Lee@gwinnett.k12.ga.us');
@@ -132,37 +137,37 @@ test('a school address confirms by email and gets its key by email, never on scr
   }
 });
 
-test('a personal address waits for the owner, who approves or turns it down', async () => {
+test('an unknown school domain waits for the owner, who approves or turns it down', async () => {
   const { server, call, outbox } = await boot();
   try {
-    await ask(call, { email: 'lee.teacher@gmail.com' });
+    await ask(call, { email: 'lee.teacher@gcpsk12.org' });
     const c = await confirmLink(call, linkIn(outbox[0]));
     assert.deepEqual(c.json, { result: 'review' });
     // the teacher hears it is waiting and the owner gets a heads-up; nobody gets a key yet
-    assert.deepEqual(outbox.slice(1).map((m) => m.to), ['lee.teacher@gmail.com', 'owner@rr.test']);
+    assert.deepEqual(outbox.slice(1).map((m) => m.to), ['lee.teacher@gcpsk12.org', 'owner@rr.test']);
     assert.ok(outbox.every((m) => !keyIn(m)));
-    assert.match(outbox[2].text, /personal email/);
+    assert.match(outbox[2].text, /not a known school domain/);
 
     const q = await call('/api/admin/teacher-requests', { headers: OWNER });
     const r = q.json.requests[0];
     assert.equal(r.status, 'review');
-    assert.equal(r.why, 'personal email');
+    assert.equal(r.why, 'not a known school domain');
     const ok = await call(`/api/admin/teacher-requests/${r.id}/approve`, { method: 'POST', headers: OWNER });
     assert.equal(ok.status, 200);
     assert.equal(ok.json.request.status, 'approved');
     assert.doesNotMatch(ok.text, /rt_/);
     const key = keyIn(outbox.at(-1));
-    assert.equal(outbox.at(-1).to, 'lee.teacher@gmail.com');
+    assert.equal(outbox.at(-1).to, 'lee.teacher@gcpsk12.org');
     assert.equal((await call('/api/admin/me', { headers: { 'x-admin-token': key } })).status, 200);
     assert.equal((await call(`/api/admin/teacher-requests/${r.id}/approve`, { method: 'POST', headers: OWNER })).status, 409);
 
     // a second request from another address, turned down with a polite note
-    await ask(call, { name: 'Pat', email: 'pat@yahoo.com' });
+    await ask(call, { name: 'Pat', email: 'pat@someacademy.org' });
     await confirmLink(call, linkIn(outbox.at(-1)));
     const pat = (await call('/api/admin/teacher-requests', { headers: OWNER })).json.requests.find((x) => x.name === 'Pat');
     const no = await call(`/api/admin/teacher-requests/${pat.id}/deny`, { method: 'POST', headers: OWNER, body: { note: 'We are only open to Georgia schools for now.' } });
     assert.equal(no.json.emailed, true);
-    assert.equal(outbox.at(-1).to, 'pat@yahoo.com');
+    assert.equal(outbox.at(-1).to, 'pat@someacademy.org');
     assert.match(outbox.at(-1).text, /only open to Georgia schools/);
     assert.ok(!keyIn(outbox.at(-1)));
   } finally {
@@ -232,7 +237,7 @@ test('at most three requests a day for one address', async () => {
 test('with email off, requests wait in the console and nothing is sent', async () => {
   const { server, call } = await boot({ mailer: null });
   try {
-    const r = await ask(call, { email: 'lee@gmail.com' });
+    const r = await ask(call, { email: 'lee@gcpsk12.org' });
     assert.equal(r.status, 202);
     assert.equal(r.json.emailOn, false);
     const q = await call('/api/admin/teacher-requests', { headers: OWNER });
@@ -440,6 +445,67 @@ test('the sign-up page is served', async () => {
     const page = await call('/teachers/');
     assert.equal(page.status, 200);
     assert.match(page.text, /teachers\.js/);
+  } finally {
+    server.close();
+  }
+});
+
+test('Gmail and other personal email is refused at the form, and nothing is saved or sent', async () => {
+  const { server, call, outbox, store } = await boot({ env: { PERSONAL_EMAIL_DOMAINS: 'myisp.example' } });
+  try {
+    for (const email of ['lee@gmail.com', 'Lee@Yahoo.com', 'lee@icloud.com', 'lee@myisp.example']) {
+      const r = await ask(call, { email });
+      assert.equal(r.status, 400, email);
+      assert.match(r.json.error, /school email address/);
+    }
+    assert.equal(outbox.length, 0);
+    assert.equal((await call('/api/admin/teacher-requests', { headers: OWNER })).json.requests.length, 0);
+
+    // a personal request saved before this change can't be approved, only turned down
+    const old = { id: '11111111-2222-4333-8444-555555555555', kind: 'signup', name: 'Old', school: 'X', grade: '7', email: 'old@gmail.com', emailKind: 'personal', why: 'personal email', status: 'review', tokenHash: null, createdAt: new Date().toISOString() };
+    await store.createTeacherRequest(old);
+    const no = await call(`/api/admin/teacher-requests/${old.id}/approve`, { method: 'POST', headers: OWNER });
+    assert.equal(no.status, 409);
+    assert.match(no.json.error, /school email/);
+    assert.equal((await call('/api/admin/teachers', { headers: OWNER })).json.teachers.length, 0);
+    assert.equal((await call(`/api/admin/teacher-requests/${old.id}/deny`, { method: 'POST', headers: OWNER, body: {} })).status, 200);
+
+    // the lost-key form still answers the same for any address
+    assert.equal((await call('/api/teacher-requests/lost', { method: 'POST', body: { email: 'lee@gmail.com' } })).status, 202);
+  } finally {
+    server.close();
+  }
+});
+
+test('TEACHER_SCHOOL_LIST_ONLY=1 refuses unknown domains too, and school addresses still get a key', async () => {
+  const { server, call, outbox } = await boot({ env: { TEACHER_SCHOOL_LIST_ONLY: '1', SCHOOL_DOMAINS: 'cobbk12.org' } });
+  try {
+    const r = await ask(call, { email: 'lee@gcpsk12.org' });
+    assert.equal(r.status, 400);
+    assert.match(r.json.error, /support@/);
+    assert.equal(outbox.length, 0);
+    assert.equal((await ask(call, { email: 'kim@cobbk12.org' })).status, 202);
+    assert.deepEqual((await confirmLink(call, linkIn(outbox[0]))).json, { result: 'key-sent' });
+    assert.ok(keyIn(outbox.at(-1)));
+    assert.equal((await call('/api/admin/teacher-requests', { headers: OWNER })).json.email.schoolListOnly, true);
+  } finally {
+    server.close();
+  }
+});
+
+test('the teacher FAQ is served, plain, and linked from sign-up and the console', async () => {
+  const { server, call } = await boot();
+  try {
+    const page = await call('/faq/');
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('content-type'), /text\/html/);
+    assert.match(page.text, /Teacher FAQ/);
+    assert.ok(!/<script/i.test(page.text), 'plain page, no scripts');
+    assert.ok(page.text.includes('support@nexusdataengineering.com'));
+    // the limits it names are the defaults the server uses
+    assert.match(page.text, /5 classes and 150 students/);
+    assert.ok((await call('/teachers/teachers.js')).text.includes('/faq/'));
+    assert.ok((await call('/admin/admin.js')).text.includes('/faq/'));
   } finally {
     server.close();
   }

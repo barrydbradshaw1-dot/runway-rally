@@ -34,8 +34,12 @@ export function emailConfig(env = process.env) {
     publicUrl,
     schoolDomains: list(env.SCHOOL_DOMAINS),
     blockedDomains: list(env.TEACHER_BLOCKED_DOMAINS),
+    // extra personal email services to refuse, on top of the built-in list
+    personalDomains: list(env.PERSONAL_EMAIL_DOMAINS),
     // 0 sends every request to the owner's queue, even from school addresses
     autoApprove: env.TEACHER_AUTO_APPROVE !== '0',
+    // 1 refuses unknown domains at the form too, so only k12.xx.us, .edu and SCHOOL_DOMAINS get keys
+    schoolListOnly: env.TEACHER_SCHOOL_LIST_ONLY === '1',
     // 0 closes the public request form (for example if it is being abused)
     signupOpen: env.TEACHER_SIGNUP !== '0',
     linkHours: num(env.TEACHER_LINK_HOURS, 24, 1),
@@ -44,12 +48,17 @@ export function emailConfig(env = process.env) {
   };
 }
 
-// Common free email services. Requests from these always wait for the owner.
-const PERSONAL = new Set([
-  'gmail.com', 'googlemail.com', 'yahoo.com', 'ymail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com',
-  'icloud.com', 'me.com', 'mac.com', 'aol.com', 'proton.me', 'protonmail.com', 'gmx.com', 'gmx.us', 'mail.com',
-  'zoho.com', 'yandex.com', 'att.net', 'comcast.net', 'verizon.net', 'bellsouth.net', 'sbcglobal.net', 'charter.net',
-]);
+// Free and personal email services. The sign-up form refuses these: keys go to school addresses only.
+// Add more with PERSONAL_EMAIL_DOMAINS in .env.
+export const PERSONAL_DOMAINS = [
+  'gmail.com', 'googlemail.com', 'yahoo.com', 'ymail.com', 'rocketmail.com', 'yahoo.co.uk', 'outlook.com', 'hotmail.com',
+  'hotmail.co.uk', 'live.com', 'msn.com', 'passport.com', 'icloud.com', 'me.com', 'mac.com', 'aol.com', 'aim.com',
+  'proton.me', 'protonmail.com', 'pm.me', 'tutanota.com', 'tuta.io', 'fastmail.com', 'hey.com', 'duck.com', 'gmx.com',
+  'gmx.us', 'gmx.net', 'mail.com', 'email.com', 'zoho.com', 'zohomail.com', 'yandex.com', 'mail.ru', 'qq.com', '163.com',
+  'att.net', 'comcast.net', 'xfinity.com', 'verizon.net', 'bellsouth.net', 'sbcglobal.net', 'charter.net', 'spectrum.net',
+  'cox.net', 'earthlink.net', 'frontier.com', 'windstream.net', 'optonline.net', 'juno.com', 'netzero.net', 'mailinator.com',
+];
+const PERSONAL = new Set(PERSONAL_DOMAINS);
 
 const EMAIL_RE = /^[A-Za-z0-9._%+'-]{1,64}@([A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,24}$/;
 export function cleanEmail(raw) {
@@ -63,8 +72,9 @@ export const emailKey = (email) => String(email || '').trim().toLowerCase();
 
 const within = (domain, d) => domain === d || domain.endsWith('.' + d);
 
-// Is this a school address? school: gets a key on its own (once confirmed); personal or other: waits for the owner.
-export function classifyEmail(email, { schoolDomains = [], blockedDomains = [] } = {}) {
+// Is this a school address? school: gets a key on its own (once confirmed); personal: refused at the form;
+// other (a domain we don't know, which may be a district's own): waits for the owner.
+export function classifyEmail(email, { schoolDomains = [], blockedDomains = [], personalDomains = [] } = {}) {
   const domain = emailKey(email).split('@')[1] || '';
   if (!domain) return { kind: 'other', domain, why: 'no domain' };
   if (blockedDomains.some((d) => within(domain, d))) return { kind: 'blocked', domain, why: 'blocked domain' };
@@ -72,7 +82,7 @@ export function classifyEmail(email, { schoolDomains = [], blockedDomains = [] }
   // US public school districts (gwinnett.k12.ga.us) and colleges (.edu)
   if (/(^|\.)k12\.[a-z]{2}\.us$/.test(domain)) return { kind: 'school', domain, why: 'k12 school district' };
   if (/\.edu$/.test(domain)) return { kind: 'school', domain, why: '.edu' };
-  if (PERSONAL.has(domain)) return { kind: 'personal', domain, why: 'personal email' };
+  if (PERSONAL.has(domain) || personalDomains.some((d) => within(domain, d))) return { kind: 'personal', domain, why: 'personal email' };
   return { kind: 'other', domain, why: 'not a known school domain' };
 }
 
@@ -172,7 +182,7 @@ export const emails = {
   review(c, { name }) {
     return {
       subject: 'We got your Runway Rally request',
-      text: `Hi ${name},\n\nThanks for confirming your email. Because it isn't a school district address, a person looks at each request like this one before sending a key. You'll get another email when it's done.\n\n${SIGN}${footer(c)}`,
+      text: `Hi ${name},\n\nThanks for confirming your email. We don't know your school's email domain yet, so a person checks it before sending a key. You'll get another email when it's done.\n\n${SIGN}${footer(c)}`,
     };
   },
   denied(c, { name, note }) {
@@ -214,3 +224,9 @@ export const emails = {
 };
 
 export const GRADES = ['5', '6', '7', '8', 'Other'];
+
+export const UNKNOWN_SCHOOL_MESSAGE =
+  "we don't recognize that school email domain yet. Please email support@nexusdataengineering.com from your school address and we'll add your district";
+
+export const PERSONAL_EMAIL_MESSAGE =
+  "please use your school email address. Free teacher keys go to school addresses only, not Gmail or other personal email";
