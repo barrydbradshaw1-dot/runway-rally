@@ -108,3 +108,7 @@ button[aria-pressed='true'] { background: #efe9ff; font-weight: 700; }
 /* a link that looks like a ghost button (owner's "Sales targets") */
 a.button { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 14px; border-radius: 16px; font-weight: 650; text-decoration: none; color: var(--soft); }
 a.button:hover { background: #efe9ff; }
+
+.stack textarea { font: inherit; border-radius: 12px; border: 2px solid #d8d0f5; padding: 10px; background: #fff; width: 100%; }
+.mailpreview { white-space: pre-wrap; font-family: inherit; margin: 0; }
+details summary { cursor: pointer; color: var(--soft); font-weight: 650; }

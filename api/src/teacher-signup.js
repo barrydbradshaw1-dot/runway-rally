@@ -1,0 +1,216 @@
+// Teacher sign-up and teacher email: who gets a key automatically, the emails Runway Rally sends,
+// and how they are sent. Nothing here is sent unless email is set up (see README "Teacher sign-up
+// and email"). Every email goes through one provider configured in .env; with none, requests still
+// wait in the owner's console.
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+
+const list = (v) =>
+  String(v || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase().replace(/^@/, ''))
+    .filter(Boolean);
+
+const num = (v, def, min = 0) => {
+  if (v === undefined || v === '') return def;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= min ? n : def;
+};
+
+export function emailConfig(env = process.env) {
+  const provider = (env.EMAIL_PROVIDER || (env.RESEND_API_KEY ? 'resend' : '')).trim().toLowerCase();
+  const from = (env.EMAIL_FROM || '').trim();
+  const production = env.NODE_ENV === 'production';
+  // "log" prints emails (keys included) to the server log: only for trying things on a laptop.
+  const usable = (provider === 'resend' && Boolean(env.RESEND_API_KEY) && Boolean(from)) || (provider === 'log' && !production);
+  const domain = (env.DOMAIN || '').trim();
+  const publicUrl = (env.PUBLIC_URL || (domain ? `https://${domain}` : 'http://localhost:3000')).replace(/\/+$/, '');
+  return {
+    provider: usable ? provider : 'off',
+    apiKey: env.RESEND_API_KEY || '',
+    from: from || 'Runway Rally <no-reply@localhost>',
+    replyTo: (env.EMAIL_REPLY_TO || '').trim() || null,
+    ownerEmail: (env.OWNER_EMAIL || '').trim() || null,
+    businessAddress: (env.BUSINESS_ADDRESS || '').trim() || null,
+    publicUrl,
+    schoolDomains: list(env.SCHOOL_DOMAINS),
+    blockedDomains: list(env.TEACHER_BLOCKED_DOMAINS),
+    // 0 sends every request to the owner's queue, even from school addresses
+    autoApprove: env.TEACHER_AUTO_APPROVE !== '0',
+    // 0 closes the public request form (for example if it is being abused)
+    signupOpen: env.TEACHER_SIGNUP !== '0',
+    linkHours: num(env.TEACHER_LINK_HOURS, 24, 1),
+    requestKeepDays: num(env.TEACHER_REQUEST_KEEP_DAYS, 90),
+    sendGapMs: num(env.EMAIL_SEND_GAP_MS, 600),
+  };
+}
+
+// Common free email services. Requests from these always wait for the owner.
+const PERSONAL = new Set([
+  'gmail.com', 'googlemail.com', 'yahoo.com', 'ymail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com',
+  'icloud.com', 'me.com', 'mac.com', 'aol.com', 'proton.me', 'protonmail.com', 'gmx.com', 'gmx.us', 'mail.com',
+  'zoho.com', 'yandex.com', 'att.net', 'comcast.net', 'verizon.net', 'bellsouth.net', 'sbcglobal.net', 'charter.net',
+]);
+
+const EMAIL_RE = /^[A-Za-z0-9._%+'-]{1,64}@([A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,24}$/;
+export function cleanEmail(raw) {
+  if (typeof raw !== 'string') return null;
+  const e = raw.trim();
+  if (e.length > 254 || !EMAIL_RE.test(e) || e.includes('..')) return null;
+  const at = e.lastIndexOf('@');
+  return e.slice(0, at) + '@' + e.slice(at + 1).toLowerCase();
+}
+export const emailKey = (email) => String(email || '').trim().toLowerCase();
+
+const within = (domain, d) => domain === d || domain.endsWith('.' + d);
+
+// Is this a school address? school: gets a key on its own (once confirmed); personal or other: waits for the owner.
+export function classifyEmail(email, { schoolDomains = [], blockedDomains = [] } = {}) {
+  const domain = emailKey(email).split('@')[1] || '';
+  if (!domain) return { kind: 'other', domain, why: 'no domain' };
+  if (blockedDomains.some((d) => within(domain, d))) return { kind: 'blocked', domain, why: 'blocked domain' };
+  if (schoolDomains.some((d) => within(domain, d))) return { kind: 'school', domain, why: 'on your school list' };
+  // US public school districts (gwinnett.k12.ga.us) and colleges (.edu)
+  if (/(^|\.)k12\.[a-z]{2}\.us$/.test(domain)) return { kind: 'school', domain, why: 'k12 school district' };
+  if (/\.edu$/.test(domain)) return { kind: 'school', domain, why: '.edu' };
+  if (PERSONAL.has(domain)) return { kind: 'personal', domain, why: 'personal email' };
+  return { kind: 'other', domain, why: 'not a known school domain' };
+}
+
+// ----- signed unsubscribe links (no database lookup needed, and they can't be guessed) -----
+export function linkSecret(env = process.env) {
+  if (env.EMAIL_LINK_SECRET) return String(env.EMAIL_LINK_SECRET);
+  const admin = env.ADMIN_TOKEN || (env.NODE_ENV === 'production' ? '' : 'dev-admin');
+  return admin ? createHash('sha256').update('rr-unsubscribe:' + admin).digest('hex') : '';
+}
+const sig = (secret, id) => createHmac('sha256', secret).update('unsub:' + id).digest('base64url').slice(0, 32);
+export function unsubToken(secret, teacherId) {
+  return `${teacherId}.${sig(secret, teacherId)}`;
+}
+export function readUnsubToken(secret, token) {
+  const m = /^([0-9a-f-]{36})\.([A-Za-z0-9_-]{32})$/.exec(String(token || ''));
+  if (!m || !secret) return null;
+  const want = Buffer.from(sig(secret, m[1]));
+  const got = Buffer.from(m[2]);
+  return want.length === got.length && timingSafeEqual(want, got) ? m[1] : null;
+}
+
+// ----- sending -----
+export class MailError extends Error {}
+
+// Returns send(message) or null when email is off. message: { to, subject, text, headers? }
+export function makeMailer(config, { fetchImpl = globalThis.fetch, log = console.log } = {}) {
+  if (config.provider === 'resend') {
+    return async ({ to, subject, text, headers }) => {
+      const res = await fetchImpl('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${config.apiKey}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          from: config.from,
+          to: [to],
+          subject,
+          text,
+          html: toHtml(text),
+          ...(config.replyTo ? { reply_to: config.replyTo } : {}),
+          ...(headers ? { headers } : {}),
+        }),
+      });
+      if (!res.ok) {
+        let detail = '';
+        try {
+          detail = (await res.json())?.message || '';
+        } catch {
+          /* ignore */
+        }
+        throw new MailError(`the email service said ${res.status}${detail ? `: ${detail}` : ''}`);
+      }
+      return true;
+    };
+  }
+  if (config.provider === 'log') {
+    return async ({ to, subject, text }) => {
+      log(`--- email (EMAIL_PROVIDER=log, not sent) to ${to}: ${subject}\n${text}\n---`);
+      return true;
+    };
+  }
+  return null;
+}
+
+const escHtml = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+// Plain text to simple HTML: paragraphs, line breaks and clickable https links.
+export function toHtml(text) {
+  const para = String(text)
+    .split(/\n{2,}/)
+    .map((p) => `<p>${escHtml(p).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1">$1</a>').replace(/\n/g, '<br>')}</p>`)
+    .join('\n');
+  return `<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:16px;line-height:1.5;color:#22223b;max-width:560px">${para}</div>`;
+}
+
+// ----- the emails -----
+const SIGN = 'Runway Rally';
+const footer = (c) => (c.businessAddress ? `\n\nNexus Data Engineering, makers of Runway Rally\n${c.businessAddress}` : '\n\nNexus Data Engineering, makers of Runway Rally');
+
+export const emails = {
+  confirm(c, { name, link, hours }) {
+    return {
+      subject: 'Confirm your email for Runway Rally',
+      text: `Hi ${name},\n\nThanks for asking for a Runway Rally teacher key. Open this link to confirm your email, then press Confirm:\n\n${link}\n\nThe link works for ${hours} hours. If you didn't ask for this, ignore this email and nothing happens.\n\n${SIGN}${footer(c)}`,
+    };
+  },
+  welcome(c, { name, key, maxClasses, maxStudents }) {
+    const admin = `${c.publicUrl}/admin/`;
+    const caps = maxClasses || maxStudents ? `\n\nYour key holds ${maxClasses ? `up to ${maxClasses} classes` : 'any number of classes'} and ${maxStudents ? `${maxStudents} students` : 'any number of students'} in all.` : '';
+    return {
+      subject: 'Your Runway Rally teacher key',
+      text:
+        `Hi ${name},\n\nWelcome to Runway Rally. Here is your teacher key:\n\n${key}\n\n` +
+        `Keep it private, like a password. It is shown only in this email.\n\n` +
+        `Getting started:\n1. Go to ${admin} and paste your key.\n2. Under "Create a class", give your class a name, like Period 3 Math, and confirm your school has approved Runway Rally.\n3. Share the class code it shows. Students go to ${c.publicUrl}, type the code and make up a nickname. No student emails or real names are needed.` +
+        caps +
+        `\n\nLost your key? Ask for a new one at ${c.publicUrl}/teachers/#lost\nPrivacy policy: ${c.publicUrl}/privacy/\n\n${SIGN}${footer(c)}`,
+    };
+  },
+  review(c, { name }) {
+    return {
+      subject: 'We got your Runway Rally request',
+      text: `Hi ${name},\n\nThanks for confirming your email. Because it isn't a school district address, a person looks at each request like this one before sending a key. You'll get another email when it's done.\n\n${SIGN}${footer(c)}`,
+    };
+  },
+  denied(c, { name, note }) {
+    return {
+      subject: 'Your Runway Rally request',
+      text: `Hi ${name},\n\nThanks for your interest in Runway Rally. We weren't able to approve this request for a free teacher key.${note ? `\n\n${note}` : ''}\n\nIf you're a teacher, the quickest way in is to ask again from your school email address at ${c.publicUrl}/teachers/, or reply to this email.\n\n${SIGN}${footer(c)}`,
+    };
+  },
+  rekeyLink(c, { name, link, hours }) {
+    return {
+      subject: 'Get a new Runway Rally teacher key',
+      text: `Hi ${name},\n\nSomeone asked for a new teacher key for this email. Open this link and press the button to get one. Your old key stops working when you do.\n\n${link}\n\nThe link works for ${hours} hours. If you didn't ask, ignore this email and your key stays the same.\n\n${SIGN}${footer(c)}`,
+    };
+  },
+  newKey(c, { name, key }) {
+    return {
+      subject: 'Your new Runway Rally teacher key',
+      text: `Hi ${name},\n\nHere is your new teacher key. Your old one no longer works.\n\n${key}\n\nSign in at ${c.publicUrl}/admin/. Your classes and students are all still there.\n\n${SIGN}${footer(c)}`,
+    };
+  },
+  ownerNotice(c, { name, school, email, why }) {
+    return {
+      subject: `Teacher request waiting: ${name}`,
+      text: `A teacher request needs your OK.\n\nName: ${name}\nSchool: ${school}\nEmail: ${email} (${why})\n\nApprove or turn it down in the console: ${c.publicUrl}/admin/`,
+    };
+  },
+  // An update the owner writes. {name} becomes the teacher's name.
+  update(c, { subject, body, name, unsubscribeUrl }) {
+    const text = String(body).replace(/\{name\}/g, name || 'there');
+    return {
+      subject,
+      text: `${text}\n\n--\nYou get Runway Rally updates because you have a teacher account. Stop these updates: ${unsubscribeUrl}\nEmails about your account, like a new key, still come.${footer(c)}`,
+      headers: {
+        'List-Unsubscribe': `<${c.publicUrl}/api/teacher-email/unsubscribe?t=${encodeURIComponent(unsubscribeUrl.split('#unsub=')[1] || '')}>`,
+        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+      },
+    };
+  },
+};
+
+export const GRADES = ['5', '6', '7', '8', 'Other'];

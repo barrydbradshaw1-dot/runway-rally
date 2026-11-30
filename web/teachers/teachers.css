@@ -1,0 +1,6 @@
+#teachers form { display: grid; gap: 12px; }
+#teachers input[type="email"], #teachers select { font: inherit; min-height: 48px; border-radius: 14px; border: 2px solid #d8d0f5; padding: 0 12px; background: #fff; width: 100%; }
+#teachers input[type="text"] { width: 100%; }
+#teachers .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+#teachers .done { background: #e9fbf2; border: 2px solid #b8ecd3; border-radius: 14px; padding: 12px 14px; }
+#teachers ol { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; }

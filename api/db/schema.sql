@@ -70,6 +70,23 @@ CREATE INDEX IF NOT EXISTS classes_teacher_idx ON classes ((data->>'teacherId'))
 -- TEACHER_MAX_STUDENTS).
 ALTER TABLE teachers ADD COLUMN IF NOT EXISTS max_classes integer;
 ALTER TABLE teachers ADD COLUMN IF NOT EXISTS max_students integer;
+-- A teacher's email (from the sign-up form, or added by the owner) for their key and for updates.
+-- updates_off: they unsubscribed from updates. Account emails, like a new key, still go.
+ALTER TABLE teachers ADD COLUMN IF NOT EXISTS email text;
+ALTER TABLE teachers ADD COLUMN IF NOT EXISTS updates_off boolean NOT NULL DEFAULT false;
+CREATE UNIQUE INDEX IF NOT EXISTS teachers_email_idx ON teachers (lower(email)) WHERE email IS NOT NULL;
+
+-- Requests for a teacher key from the public form, and requests for a new key. Only a hash of the
+-- emailed link is kept. Deleted after TEACHER_REQUEST_KEEP_DAYS (90).
+CREATE TABLE IF NOT EXISTS teacher_requests (
+  id          uuid PRIMARY KEY,
+  email_key   text NOT NULL,
+  token_hash  text UNIQUE,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  data        jsonb NOT NULL
+);
+CREATE INDEX IF NOT EXISTS teacher_requests_email_idx ON teacher_requests (email_key, created_at);
+CREATE INDEX IF NOT EXISTS teacher_requests_created_idx ON teacher_requests (created_at);
 
 -- What was deleted, when and by whom (counts only, never student data). Kept as proof that a
 -- school's deletion request was carried out.
