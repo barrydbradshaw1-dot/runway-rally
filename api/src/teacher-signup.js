@@ -38,6 +38,8 @@ export function emailConfig(env = process.env) {
     personalDomains: list(env.PERSONAL_EMAIL_DOMAINS),
     // 0 sends every request to the owner's queue, even from school addresses
     autoApprove: env.TEACHER_AUTO_APPROVE !== '0',
+    // other domains (not personal email, not a known school) get a key on their own too; 0 sends them to the owner's queue
+    autoApproveAll: env.TEACHER_AUTO_APPROVE_ALL !== '0',
     // 1 refuses unknown domains at the form too, so only k12.xx.us, .edu and SCHOOL_DOMAINS get keys
     schoolListOnly: env.TEACHER_SCHOOL_LIST_ONLY === '1',
     // 0 closes the public request form (for example if it is being abused)
@@ -201,6 +203,12 @@ export const emails = {
     return {
       subject: 'Your new Runway Rally teacher key',
       text: `Hi ${name},\n\nHere is your new teacher key. Your old one no longer works.\n\n${key}\n\nSign in at ${c.publicUrl}/admin/. Your classes and students are all still there.\n\n${SIGN}${footer(c)}`,
+    };
+  },
+  newTeacherNotice(c, { name, school, email }) {
+    return {
+      subject: `New teacher: ${name}`,
+      text: `A teacher got a key automatically. Their email isn't a known school district address, so have a look.\n\nName: ${name}\nSchool: ${school}\nEmail: ${email}\n\nIf it doesn't look like a teacher, press Remove beside them in the console and their key stops working: ${c.publicUrl}/admin/\nTo stop automatic keys for addresses like this, set TEACHER_AUTO_APPROVE_ALL=0.`,
     };
   },
   ownerNotice(c, { name, school, email, why }) {

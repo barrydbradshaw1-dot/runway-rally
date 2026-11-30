@@ -137,8 +137,8 @@ test('a school address confirms by email and gets its key by email, never on scr
   }
 });
 
-test('an unknown school domain waits for the owner, who approves or turns it down', async () => {
-  const { server, call, outbox } = await boot();
+test('with TEACHER_AUTO_APPROVE_ALL=0, an unknown school domain waits for the owner, who approves or turns it down', async () => {
+  const { server, call, outbox } = await boot({ env: { TEACHER_AUTO_APPROVE_ALL: '0' } });
   try {
     await ask(call, { email: 'lee.teacher@gcpsk12.org' });
     const c = await confirmLink(call, linkIn(outbox[0]));
@@ -506,6 +506,41 @@ test('the teacher FAQ is served, plain, and linked from sign-up and the console'
     assert.match(page.text, /5 classes and 150 students/);
     assert.ok((await call('/teachers/teachers.js')).text.includes('/faq/'));
     assert.ok((await call('/admin/admin.js')).text.includes('/faq/'));
+  } finally {
+    server.close();
+  }
+});
+
+test('a district on its own domain gets a key automatically, the owner hears about it and sees the teacher', async () => {
+  const { server, call, outbox } = await boot();
+  try {
+    await ask(call, { name: 'Ms Lee', school: 'Lanier Middle', email: 'lee@gcpsk12.org' });
+    assert.deepEqual((await confirmLink(call, linkIn(outbox[0]))).json, { result: 'key-sent' });
+    const welcome = outbox.find((m) => m.to === 'lee@gcpsk12.org' && keyIn(m));
+    assert.ok(welcome, 'the teacher gets their key');
+    const note = outbox.find((m) => m.to === 'owner@rr.test');
+    assert.match(note.subject, /New teacher: Ms Lee/);
+    assert.match(note.text, /Lanier Middle/);
+    assert.match(note.text, /lee@gcpsk12\.org/);
+    assert.ok(!keyIn(note), 'the owner never sees the key');
+    // nothing waits in the queue, and the teacher shows with their school and email
+    const q = (await call('/api/admin/teacher-requests', { headers: OWNER })).json;
+    assert.equal(q.email.autoApproveAll, true);
+    assert.equal(q.requests[0].status, 'approved');
+    const t = (await call('/api/admin/teachers', { headers: OWNER })).json.teachers.find((x) => x.email === 'lee@gcpsk12.org');
+    assert.equal(t.school, 'Lanier Middle');
+    assert.ok(t.createdAt);
+    // Remove ends the key
+    const key = keyIn(welcome);
+    assert.equal((await call('/api/admin/me', { headers: { 'x-admin-token': key } })).status, 200);
+    assert.equal((await call(`/api/admin/teachers/${t.id}`, { method: 'DELETE', headers: OWNER })).status, 200);
+    assert.notEqual((await call('/api/admin/me', { headers: { 'x-admin-token': key } })).status, 200);
+
+    // a k12 address gets its key with no note to the owner
+    const before = outbox.filter((m) => m.to === 'owner@rr.test').length;
+    await ask(call, { name: 'Kim', email: 'kim@gwinnett.k12.ga.us' });
+    await confirmLink(call, linkIn(outbox.at(-1)));
+    assert.equal(outbox.filter((m) => m.to === 'owner@rr.test').length, before);
   } finally {
     server.close();
   }

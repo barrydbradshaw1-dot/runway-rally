@@ -76,7 +76,7 @@ function requestForm() {
   show(
     h('h1', { text: 'Get a free teacher key' }),
     h('p', { text: 'Runway Rally is free for teachers. Fill this in and we email your key, usually within a minute when you use your school email address.' }),
-    h('ol', {}, h('li', { text: 'Use your school email. Addresses like name@yourdistrict.k12.ga.us get a key right away.' }), h('li', { text: 'Gmail and other personal email can\'t get a key. If your district uses its own email domain, a person checks it first.' }), h('li', { text: 'Students never need an email: they join with your class code and a nickname.' })),
+    h('ol', {}, h('li', { text: 'Use your school email, like name@yourdistrict.k12.ga.us or name@yourdistrict.org. Your key comes by email, usually within a minute.' }), h('li', { text: 'Gmail and other personal email can\'t get a key.' }), h('li', { text: 'Students never need an email: they join with your class code and a nickname.' })),
     form,
     h('p', { class: 'muted' }, 'Lost your key? ', h('a', { href: '#lost', onclick: (e) => { e.preventDefault(); lostForm(); }, text: 'Get a new one' }), ' · ', h('a', { href: '/faq/', text: 'Questions? Read the FAQ' }), ' · ', h('a', { href: '/privacy/', text: 'Privacy policy' })),
   );
