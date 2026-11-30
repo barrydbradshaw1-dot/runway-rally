@@ -45,7 +45,7 @@ const OWNER = { 'x-admin-token': 'dev-admin' };
 const ask = (call, extra = {}) =>
   call('/api/teacher-requests', { method: 'POST', body: { name: 'Ms Lee', school: 'Lanier Middle', email: 'lee@gwinnett.k12.ga.us', grade: '7', iAmTeacher: true, elapsedMs: 20000, ...extra } });
 const linkIn = (msg, kind = 'confirm') => new RegExp(`#${kind}=([A-Za-z0-9_-]{43})`).exec(msg.text)?.[1];
-const keyIn = (msg) => /\b(rt_[A-Za-z0-9_-]{32})\b/.exec(msg.text)?.[1];
+const keyIn = (msg) => /\b(rt_[A-Za-z0-9_-]{32})(?![A-Za-z0-9_-])/.exec(msg.text)?.[1];
 const confirmLink = (call, token) => call('/api/teacher-requests/confirm', { method: 'POST', body: { token } });
 
 test('which addresses get a key on their own', () => {

@@ -11,6 +11,7 @@ import { recordInterest } from './adaptive.js';
 import { loadLtiConfig } from './lti/config.js';
 import { createLtiService } from './lti/lti.js';
 import { LtiError } from './lti/jwt.js';
+import { loadGoogleConfig, createGoogleService, GoogleError } from './google/google.js';
 import { homeworkConfig, makePhotoReader, ReadError, cleanImage, draftFromReading, cleanAssignment, assignmentOut, assignmentBrief, MAX_ASSIGNMENTS } from './homework.js';
 import {
   ITEMS,
@@ -154,7 +155,10 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
   const trustProxy = env.TRUST_PROXY === '1';
   const ltiConfig = loadLtiConfig(env);
   const lti = createLtiService({ store, config: ltiConfig, fetchImpl, now });
-  const pubBase = (s) => ({ ...publicStudent(s), viaLti: Boolean(s.lti) });
+  // Google sign-in and Google Classroom roster import (google/google.js); off until GOOGLE_CLIENT_ID/SECRET are set
+  const googleConfig = loadGoogleConfig(env);
+  const google = createGoogleService({ store, config: googleConfig, fetchImpl, now });
+  const pubBase = (s) => ({ ...publicStudent(s), viaLti: Boolean(s.lti), viaGoogle: Boolean(s.google) });
   const pub = pubBase;
   const clock = () => (now ? now() : Date.now());
   // The browser sends its time zone offset (minutes behind UTC) so days and streaks follow her clock.
@@ -308,6 +312,15 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
   //   { role: 'teacher', teacherId, name }    a teacher's own key: only the classes they created
   //   { role: 'lti', classCode, title }       a Brightspace instructor: only that course
   async function requireTeacher(req) {
+    // a teacher who signed in with Google: a signed session naming their teacher account
+    const gs = req.headers['x-google-session'];
+    if (gs) {
+      const p = google.verifySession(String(gs));
+      if (!p || p.kind !== 'gteacher' || !p.teacherId) throw new HttpError(401, 'your Google sign-in expired, sign in with Google again');
+      const t = await store.getTeacher(p.teacherId);
+      if (!t) throw new HttpError(403, 'forbidden');
+      return { role: 'teacher', teacherId: t.id, name: t.name, maxClasses: t.maxClasses ?? null, maxStudents: t.maxStudents ?? null, viaGoogle: true };
+    }
     const sess = req.headers['x-lti-session'];
     if (sess) {
       const p = ltiConfig.verifySession(String(sess));
@@ -347,6 +360,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
     familyLinks: c.familyLinks !== false,
     selfDelete: c.selfDelete !== false,
     districtId: c.districtId || null,
+    rosterSyncedAt: c.googleSyncedAt || null,
     authorizedAt: c.authorization?.at || null,
     authorizedPolicy: c.authorization?.policy || null,
     createdAt: c.createdAt || null,
@@ -811,6 +825,105 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       }
     }
 
+    // ----- Google Classroom: a teacher who signed in with Google imports classes and syncs rosters -----
+    //   GET  /api/google/info                      is Google sign-in on (public, for the sign-in buttons)
+    //   GET  /api/admin/google/courses             the teacher's active Google Classroom classes
+    //   POST /api/admin/google/import  { refs, agree, endsOn? }   makes (or re-syncs) a class for each
+    //   POST /api/admin/class/CODE/google-sync     reads the class roster from Google again
+    if (method === 'GET' && path === '/api/google/info') return send(res, 200, { enabled: google.enabled });
+    if (path === '/api/admin/google/courses' || path === '/api/admin/google/import' || /^\/api\/admin\/class\/[^/]+\/google-sync$/.test(path)) {
+      if (limited('admin:' + clientIp(req), 30)) throw new HttpError(429, 'too many attempts, wait a minute');
+      const who = await requireTeacher(req);
+      if (!google.enabled) throw new HttpError(404, 'Google sign-in is not set up on this server');
+      if (who.role !== 'teacher') throw new HttpError(403, 'sign in with your school Google account to bring in Google Classroom classes');
+      try {
+        if (method === 'GET' && path === '/api/admin/google/courses') {
+          const list = await google.listCourses(who.teacherId);
+          const courses = [];
+          for (const c of list) {
+            const existing = await store.getClass(c.code);
+            courses.push({ ref: c.ref, name: c.name, code: c.code, imported: existing ? (existing.teacherId === who.teacherId ? 'yours' : 'other') : null });
+          }
+          return send(res, 200, { courses });
+        }
+        if (method === 'POST' && path === '/api/admin/google/import') {
+          const body = await readJson(req);
+          const refs = Array.isArray(body.refs) ? [...new Set(body.refs.filter((r) => typeof r === 'string' && /^[0-9a-f]{64}$/.test(r)))] : [];
+          if (!refs.length) throw new HttpError(400, 'pick at least one Google Classroom class');
+          if (refs.length > 10) throw new HttpError(400, 'bring in at most 10 classes at a time');
+          if (body.agree !== true) throw new HttpError(400, 'tick the box to confirm your school has approved Runway Rally and you have read the privacy policy');
+          const endsOn = body.endsOn ? cleanDay(body.endsOn) : null;
+          if (body.endsOn && !endsOn) throw new HttpError(400, 'the end date should look like 2027-06-01');
+          const list = await google.listCourses(who.teacherId);
+          const teacher = await store.getTeacher(who.teacherId);
+          const use = await teacherUsage({ id: who.teacherId, ...who });
+          let classCount = use.classes;
+          const done = [];
+          const problems = [];
+          for (const ref of refs) {
+            const course = list.find((c) => c.ref === ref);
+            if (!course) {
+              problems.push('one class was not in your active Google Classroom classes');
+              continue;
+            }
+            const existing = await store.getClass(course.code);
+            if (existing && existing.teacherId !== who.teacherId) {
+              problems.push(`${course.name} was already brought in by another teacher`);
+              continue;
+            }
+            if (!existing && use.maxClasses && classCount >= use.maxClasses) {
+              problems.push(`${course.name}: you already have ${classCount} of ${use.maxClasses} classes. Delete a class you no longer use to make room`);
+              continue;
+            }
+            const googleRoster = await google.rosterTags(who.teacherId, course.id);
+            const synced = { googleRoster, googleSyncedAt: new Date(clock()).toISOString() };
+            let saved;
+            if (existing) saved = await store.upsertClass(course.code, synced);
+            else {
+              saved = await store.createClass(course.code, {
+                kind: 'google',
+                name: course.name,
+                courseTag: course.ref,
+                endsOn,
+                joinOpen: true,
+                authorization: authorization(who),
+                createdAt: new Date(clock()).toISOString(),
+                teacherId: who.teacherId,
+                ...(teacher?.districtId ? { districtId: teacher.districtId } : {}),
+                ...synced,
+              });
+              if (!saved) {
+                problems.push(`${course.name} could not be saved, try again`);
+                continue;
+              }
+              classCount++;
+            }
+            await store.addAudit(actorOf(who), existing ? 'google_sync' : 'google_import', { classCode: course.code, students: googleRoster.length });
+            done.push({ ...classOut(saved), rosterSize: googleRoster.length });
+          }
+          return send(res, done.length ? 200 : 400, { classes: done, problems, ...(done.length ? {} : { error: problems.join('. ') || 'nothing was brought in' }) });
+        }
+        if (method === 'POST') {
+          const code = cleanClassCode(decodeURIComponent(path.split('/')[4]));
+          if (!code) throw new HttpError(400, 'bad class code');
+          const cls = await store.getClass(code);
+          if (!cls || cls.kind !== 'google') throw new HttpError(404, 'that is not a Google Classroom class');
+          if (cls.teacherId !== who.teacherId) throw new HttpError(403, 'only the teacher who brought in this class can sync its roster');
+          const list = await google.listCourses(who.teacherId);
+          const course = list.find((c) => c.ref === cls.courseTag);
+          if (!course) throw new HttpError(404, "this class isn't in your active Google Classroom classes any more, so its roster can't be read");
+          const googleRoster = await google.rosterTags(who.teacherId, course.id);
+          await store.upsertClass(code, { googleRoster, googleSyncedAt: new Date(clock()).toISOString() });
+          await store.addAudit(actorOf(who), 'google_sync', { classCode: code, students: googleRoster.length });
+          return send(res, 200, { roster: google.rosterSummary({ googleRoster, googleSyncedAt: new Date(clock()).toISOString() }, await store.listClass(code)) });
+        }
+        throw new HttpError(405, 'method not allowed');
+      } catch (err) {
+        if (err instanceof GoogleError) throw new HttpError(err.status, err.message);
+        throw err;
+      }
+    }
+
     if (method === 'GET' && path.startsWith('/api/admin/class/')) {
       // tighter limit than the general one so the admin token cannot be guessed quickly
       if (limited('admin:' + clientIp(req), 30)) throw new HttpError(429, 'too many attempts, wait a minute');
@@ -883,6 +996,15 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         homework: { photos: Boolean(photoReader) },
       };
       if (lti.hasRoster(cls)) out.roster = await lti.rosterSummary(code, list);
+      if (cls?.kind === 'google') {
+        out.roster = google.rosterSummary(cls, list);
+        out.google = {
+          // the link the teacher posts in Google Classroom; students open it and sign in with Google
+          studentLink: `${mail.publicUrl}/google/student?class=${encodeURIComponent(code)}`,
+          canSync: who.role === 'teacher' && cls.teacherId === who.teacherId,
+          signedIn: who.role === 'teacher' && google.canImport(who.teacherId),
+        };
+      }
       return send(res, 200, out);
     }
 
@@ -898,6 +1020,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       const s = await store.getStudent(rest[2]);
       if (!s || s.classCode !== code) throw new HttpError(404, 'that student is not in this class');
       if (s.lti) throw new HttpError(400, 'Brightspace students sign in through Brightspace and do not need a code');
+      if (s.google) throw new HttpError(400, 'this student signs in with their school Google account and does not need a code');
       const recoveryCode = await issueRecoveryCode(s);
       await store.addEvent(s.id, 'recovery_code_new', { by: 'teacher' });
       await store.addAudit(actorOf(who), 'new_sign_in_code', { classCode: code, students: 1 });
@@ -998,7 +1121,15 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       if (who.role === 'owner') return send(res, 200, { kind: 'owner', ...common });
       if (who.role === 'teacher') {
         const t = await store.getTeacher(who.teacherId);
-        return send(res, 200, { kind: 'teacher', name: who.name, email: t?.email || null, updates: Boolean(t?.email) && !t?.updatesOff, usage: await teacherUsage({ id: who.teacherId, ...who }), ...common });
+        return send(res, 200, {
+          kind: 'teacher',
+          name: who.name,
+          email: t?.email || null,
+          updates: Boolean(t?.email) && !t?.updatesOff,
+          usage: await teacherUsage({ id: who.teacherId, ...who }),
+          google: { on: google.enabled, linked: Boolean(t?.google), canImport: google.canImport(who.teacherId) },
+          ...common,
+        });
       }
       return send(res, 200, { kind: 'lti', classCode: who.classCode, title: who.title, ...common });
     }
@@ -1443,7 +1574,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
 
       // ----- recovery code and family link (each new one replaces the old one) -----
       if (method === 'POST' && path === '/api/recovery-code') {
-        if (student.lti) throw new HttpError(400, 'you sign in through your school, so you do not need a code');
+        if (student.lti || student.google) throw new HttpError(400, 'you sign in through your school, so you do not need a code');
         const code = await issueRecoveryCode(student);
         await store.addEvent(student.id, 'recovery_code_new');
         return send(res, 200, { recoveryCode: code });
@@ -1528,6 +1659,86 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
     return ltiError(res, 404, 'Not found.');
   }
 
+  // ---------------- Google sign-in ----------------
+  // A teacher's Google account becomes (or is linked to) a teacher account. The same school-email rule
+  // as the teacher sign-up form applies: personal accounts are refused, and an unknown domain needs a
+  // teacher key first (asked for at /teachers/), after which Google sign-in links to it by email.
+  async function googleTeacherFor(idn) {
+    const known = await store.getTeacherByGoogleTag(idn.teacherTag);
+    if (known) return known;
+    const byEmail = await store.getTeacherByEmail(emailKey(idn.email));
+    if (byEmail) {
+      if (byEmail.google) throw new GoogleError(409, 'That email is already linked to a different Google account. Please contact Runway Rally for help.');
+      await store.setTeacherGoogleTag(byEmail.id, idn.teacherTag);
+      await store.addAudit(`teacher:${byEmail.id}`, 'link_google', {});
+      return byEmail;
+    }
+    const c = classifyEmail(idn.email, mail);
+    // the same rule as the key form: school domains always; other non-personal domains (often a district's own)
+    // too unless TEACHER_AUTO_APPROVE_ALL=0, with a heads-up email to the owner
+    const allowed = mail.autoApprove && (c.kind === 'school' || (c.kind === 'other' && mail.autoApproveAll && !mail.schoolListOnly));
+    if (!allowed) {
+      throw new GoogleError(
+        403,
+        c.kind === 'personal'
+          ? 'Please sign in with your school Google account, not a personal one.'
+          : `Runway Rally doesn't know ${idn.domain} as a school yet. Ask for a free teacher key at ${mail.publicUrl}/teachers/ with this email address. Once you have it, Sign in with Google works too.`,
+      );
+    }
+    // the key hash is random and never shown: this teacher signs in with Google (or asks for a key later)
+    const teacher = { id: randomUUID(), name: idn.name || idn.email.split('@')[0], email: idn.email, keyHash: sha256('teacher:google:' + randomBytes(24).toString('base64url')), googleTag: idn.teacherTag, updatesOff: true };
+    await store.createTeacher(teacher);
+    await store.addAudit(`teacher:${teacher.id}`, 'add_teacher', { teacherId: teacher.id, via: c.kind === 'school' ? 'google' : 'google_other_email' });
+    if (c.kind !== 'school' && mail.ownerEmail) await deliver(mail.ownerEmail, emails.newTeacherNotice(mail, { name: teacher.name, school: `${idn.domain} (signed in with Google)`, email: idn.email })).catch(() => {});
+    return store.getTeacher(teacher.id);
+  }
+  async function canAddStudent(cls) {
+    if (!cls.teacherId) return true;
+    const teacher = await store.getTeacher(cls.teacherId);
+    if (!teacher) return true;
+    const use = await teacherUsage(teacher);
+    return !(use.maxStudents && use.students >= use.maxStudents);
+  }
+  const redirect = (res, location) => {
+    res.writeHead(303, { location, 'cache-control': 'no-store' });
+    res.end();
+  };
+  async function googleRoute(req, res, url) {
+    const path = url.pathname;
+    if (req.method !== 'GET') return ltiError(res, 405, 'Not allowed.');
+    if (!google.enabled) return ltiError(res, 404, 'Google sign-in is not set up on this server.');
+    if (limited('google:' + clientIp(req), 60)) return ltiError(res, 429, 'Too many sign-ins at once. Try again in a minute.');
+    try {
+      if (path === '/google/teacher') return redirect(res, google.authUrl({ kind: 'teacher' }));
+      if (path === '/google/student') {
+        const raw = url.searchParams.get('class');
+        const classCode = raw ? cleanClassCode(raw) : null;
+        if (raw && !classCode) return ltiError(res, 400, 'That class link is not right. Ask your teacher for the link again.');
+        if (classCode) {
+          const cls = await store.getClass(classCode);
+          if (!cls || cls.kind !== 'google') return ltiError(res, 404, 'That class link did not match a Runway Rally class. Ask your teacher for the link again.');
+        }
+        return redirect(res, google.authUrl({ kind: 'student', classCode }));
+      }
+      if (path === '/google/callback') {
+        const out = await google.finish(Object.fromEntries(url.searchParams));
+        if (out.st.kind === 'teacher') {
+          const teacher = await googleTeacherFor(google.teacherIdentity(out.claims));
+          google.keepToken(teacher.id, out.accessToken, out.scopes, out.expiresIn);
+          const session = google.signSession({ kind: 'gteacher', teacherId: teacher.id }, 8 * 3600, clock());
+          return redirect(res, `/admin/#google=${session}`);
+        }
+        const { token } = await google.studentSignIn(out.claims, out.st.classCode, { newStudent, canAddStudent });
+        return redirect(res, `/#google=${token}`);
+      }
+    } catch (err) {
+      if (err instanceof GoogleError) return ltiError(res, err.status, err.message);
+      console.error('google sign-in error', err);
+      return ltiError(res, 500, 'Something went wrong signing in with Google. Please try again.');
+    }
+    return ltiError(res, 404, 'Not found.');
+  }
+
   // ---------------- static files ----------------
   async function serveStatic(req, res, url) {
     if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'method not allowed');
@@ -1571,6 +1782,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       const url = new URL(req.url, 'http://localhost');
       if (url.pathname === '/healthz') return send(res, 200, { ok: true });
       if (url.pathname.startsWith('/lti/')) return await ltiRoute(req, res, url);
+      if (url.pathname.startsWith('/google/')) return await googleRoute(req, res, url);
       if (url.pathname.startsWith('/api/')) {
         const origin = req.headers.origin;
         if (origin && appOrigins.has(origin)) {
@@ -1597,7 +1809,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
     }
   });
   server.on('close', () => clearInterval(sweep));
-  return { server, store, lti, runRetention };
+  return { server, store, lti, google, runRetention };
 }
 
 // Run directly: node src/server.js

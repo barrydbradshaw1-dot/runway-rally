@@ -115,3 +115,9 @@ CREATE TABLE IF NOT EXISTS districts (
 CREATE INDEX IF NOT EXISTS classes_district_idx ON classes ((data->>'districtId'));
 -- New classes a teacher makes go into the teacher's district.
 ALTER TABLE teachers ADD COLUMN IF NOT EXISTS district_id uuid;
+
+-- Google sign-in (see src/google/google.js). A teacher who signs in with Google is linked by a keyed
+-- hash of their Google account ID, never the ID itself. Students are found by a hash kept in their data.
+ALTER TABLE teachers ADD COLUMN IF NOT EXISTS google_tag text;
+CREATE UNIQUE INDEX IF NOT EXISTS teachers_google_idx ON teachers (google_tag) WHERE google_tag IS NOT NULL;
+CREATE INDEX IF NOT EXISTS students_google_idx ON students ((data->'google'->>'userKey'));

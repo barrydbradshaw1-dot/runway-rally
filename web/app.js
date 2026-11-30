@@ -53,8 +53,8 @@ const store = {
 // Answer sounds (see sound.js). On unless the student switched them off on this device.
 const sounds = createSounds({ isOn: () => soundOn((k) => store.get(k)) });
 
-// Brightspace launches hand the session over in the URL fragment (never sent to a server or logged).
-const launched = /^#lti=([A-Za-z0-9_-]{20,64})$/.exec(location.hash);
+// Brightspace launches and Google sign-ins hand the session over in the URL fragment (never sent to a server or logged).
+const launched = /^#(?:lti|google)=([A-Za-z0-9_-]{20,64})$/.exec(location.hash);
 if (launched) {
   store.set('rr_token', launched[1]);
   history.replaceState(null, '', location.pathname);
@@ -228,8 +228,10 @@ function signOut() {
   store.del('rr_es');
   store.del(SOUND_KEY);
   const viaLti = state.student?.viaLti;
+  const viaGoogle = state.student?.viaGoogle;
   Object.assign(state, { token: null, student: null, task: null, steps: [], stepsEs: [], hintLevel: 0, input: '' });
   if (viaLti) return show(h('div', { class: 'card stack' }, h('h2', { text: 'Session ended' }), h('p', { text: 'Open Runway Rally again from your course in Brightspace.' })));
+  if (viaGoogle) return show(h('div', { class: 'card stack' }, h('h2', { text: 'Signed out' }), h('p', { text: 'To come back, open the Runway Rally link in Google Classroom, or tap Sign in with Google.' }), h('a', { class: 'button primary', href: '/google/student', text: 'Sign in with Google' })));
   loginScreen();
 }
 
@@ -271,9 +273,21 @@ function loginScreen(msg = '') {
     go,
     h('p', { class: 'muted join-note' }, 'Your teacher set up this class for school. Runway Rally keeps your nickname and what you do in the game, and nothing else about you. ', privacyLink('Privacy policy', ''), ' · ', supportLink('Help for grown-ups', '')),
   );
+  // Classes imported from Google Classroom: students sign in with their school Google account.
+  // Only on the website (the phone apps can't finish a Google sign-in), and only when the server has it on.
+  const google = h('div', { class: 'card stack', hidden: true }, h('p', { class: 'muted', text: 'Does your class use Google Classroom? Sign in with your school Google account.' }), h('a', { class: 'button', href: '/google/student', text: 'Sign in with Google' }));
+  if (!API_BASE) {
+    fetch('/api/google/info')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (j?.enabled) google.hidden = false;
+      })
+      .catch(() => {});
+  }
   show(
     h('div', { class: 'center stack' }, h('h1', { text: 'Runway Rally' }), h('p', { class: 'muted', text: 'Design fashion. Earn it with math.' })),
     h('div', { class: 'card' }, form),
+    google,
     h('button', { class: 'ghost', text: 'Played before? Use your sign-in code', onclick: () => recoverScreen() }),
   );
 }
@@ -452,7 +466,7 @@ async function homeScreen() {
     ),
     h('div', { class: 'card stack' }, h('h3', { text: 'Your skills' }), skillBars(st)),
     grownUps(st),
-    st.viaLti ? null : h('button', { class: 'ghost', text: 'Sign out', onclick: signOutScreen }),
+    st.viaLti ? null : h('button', { class: 'ghost', text: 'Sign out', onclick: st.viaGoogle ? signOut : signOutScreen }),
   );
 }
 
@@ -529,7 +543,7 @@ function grownUps(st) {
       { class: 'stack' },
       getLink,
       linkBox,
-      st.viaLti
+      st.viaLti || st.viaGoogle
         ? null
         : h('button', {
             text: 'Get a new sign-in code',
