@@ -269,8 +269,8 @@ test('reading the roster again lets a new student in', async () => {
   }
 });
 
-test('personal Google accounts and unknown domains cannot become teachers', async () => {
-  const t = await boot();
+test('personal Google accounts cannot become teachers, and other domains follow TEACHER_AUTO_APPROVE_ALL', async () => {
+  const t = await boot({ TEACHER_AUTO_APPROVE_ALL: '0' });
   try {
     const gmail = await t.signIn('/google/teacher', t.teacherClaims({ email: 'lee@gmail.com', hd: undefined }));
     assert.equal(gmail.back.status, 403);
@@ -283,6 +283,16 @@ test('personal Google accounts and unknown domains cannot become teachers', asyn
     assert.equal((await t.api('/api/admin/teachers', { headers: OWNER })).json.teachers.length, 0);
   } finally {
     await t.close();
+  }
+  // by default (Barry's choice), a district's own domain gets a teacher account like the key form gives it
+  const d = await boot();
+  try {
+    const h = await d.teacherSession({ sub: 't-3', email: 'lee@acme.com', hd: 'acme.com' });
+    assert.equal((await d.api('/api/admin/me', { headers: h })).json.kind, 'teacher');
+    const gmail = await d.signIn('/google/teacher', d.teacherClaims({ sub: 't-4', email: 'lee@gmail.com', hd: undefined }));
+    assert.equal(gmail.back.status, 403);
+  } finally {
+    await d.close();
   }
 });
 

@@ -11,7 +11,7 @@ export class MemoryStore {
     this.events = [];
     this.classes = new Map();
     this.keys = new Map(); // `${kind}:${hash}` -> studentId (recovery codes, family progress links)
-    this.teachers = new Map(); // id -> { id, name, keyHash, email, updatesOff, createdAt, districtId }
+    this.teachers = new Map(); // id -> { id, name, keyHash, email, school, updatesOff, createdAt, districtId }
     this.teacherRequests = new Map(); // id -> sign-up or new-key request (see teacher-signup.js)
     this.districts = new Map(); // id -> { id, name, createdAt, ...settings }
     this.audit = [];
@@ -134,7 +134,7 @@ export class MemoryStore {
     return true;
   }
   #teacherOut(t) {
-    return { id: t.id, name: t.name, email: t.email ?? null, updatesOff: t.updatesOff === true, maxClasses: t.maxClasses ?? null, maxStudents: t.maxStudents ?? null, districtId: t.districtId ?? null, google: Boolean(t.googleTag) };
+    return { id: t.id, name: t.name, email: t.email ?? null, school: t.school ?? null, updatesOff: t.updatesOff === true, maxClasses: t.maxClasses ?? null, maxStudents: t.maxStudents ?? null, districtId: t.districtId ?? null, google: Boolean(t.googleTag) };
   }
   async getTeacherByEmail(emailKey) {
     for (const t of this.teachers.values()) if (t.email && t.email.toLowerCase() === emailKey) return this.#teacherOut(t);
@@ -335,7 +335,7 @@ export class MemoryStore {
   async close() {}
 }
 
-const TEACHER_COLS = 'id, name, email, updates_off AS "updatesOff", max_classes AS "maxClasses", max_students AS "maxStudents", district_id AS "districtId", (google_tag IS NOT NULL) AS google';
+const TEACHER_COLS = 'id, name, email, school, updates_off AS "updatesOff", max_classes AS "maxClasses", max_students AS "maxStudents", district_id AS "districtId", (google_tag IS NOT NULL) AS google';
 
 export class PgStore {
   constructor(connectionString) {
@@ -473,8 +473,8 @@ export class PgStore {
   }
 
   // ----- teachers and classes -----
-  async createTeacher({ id, name, keyHash, email = null, googleTag = null, updatesOff = false }) {
-    await this.pool.query('INSERT INTO teachers (id, name, key_hash, email, google_tag, updates_off) VALUES ($1,$2,$3,$4,$5,$6)', [id, name, keyHash, email, googleTag, updatesOff]);
+  async createTeacher({ id, name, keyHash, email = null, school = null, googleTag = null, updatesOff = false }) {
+    await this.pool.query('INSERT INTO teachers (id, name, key_hash, email, school, google_tag, updates_off) VALUES ($1,$2,$3,$4,$5,$6,$7)', [id, name, keyHash, email, school, googleTag, updatesOff]);
   }
   async getTeacherByGoogleTag(tag) {
     const r = await this.pool.query(`SELECT ${TEACHER_COLS} FROM teachers WHERE google_tag = $1`, [tag]);
@@ -554,7 +554,7 @@ export class PgStore {
   }
   async listTeachers() {
     const r = await this.pool.query(
-      `SELECT t.id, t.name, t.email, t.updates_off AS "updatesOff", t.max_classes AS "maxClasses", t.max_students AS "maxStudents", t.district_id AS "districtId", (t.google_tag IS NOT NULL) AS google, t.created_at AS "createdAt",
+      `SELECT t.id, t.name, t.email, t.school, t.updates_off AS "updatesOff", t.max_classes AS "maxClasses", t.max_students AS "maxStudents", t.district_id AS "districtId", (t.google_tag IS NOT NULL) AS google, t.created_at AS "createdAt",
               (SELECT count(*)::int FROM classes c WHERE c.data->>'teacherId' = t.id::text) AS classes,
               (SELECT count(*)::int FROM students s JOIN classes c ON c.code = s.class_code WHERE c.data->>'teacherId' = t.id::text) AS students
        FROM teachers t ORDER BY t.created_at`,

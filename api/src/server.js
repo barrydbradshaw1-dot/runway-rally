@@ -437,7 +437,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
   async function giveKey(r, actor) {
     if (await store.getTeacherByEmail(emailKey(r.email))) throw new HttpError(409, 'a teacher with that email already has a key. They can get a new one from the lost-key form');
     const key = newTeacherKey();
-    const teacher = { id: randomUUID(), name: r.name, email: r.email, keyHash: sha256('teacher:' + key) };
+    const teacher = { id: randomUUID(), name: r.name, email: r.email, school: r.school || null, keyHash: sha256('teacher:' + key) };
     await store.createTeacher(teacher);
     const { maxClasses, maxStudents } = limitsOf({});
     try {
@@ -446,7 +446,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       await store.deleteTeacher(teacher.id);
       throw err;
     }
-    await store.addAudit(actor, 'add_teacher', { teacherId: teacher.id, via: actor === 'owner' ? 'approved_request' : 'school_email' });
+    await store.addAudit(actor, 'add_teacher', { teacherId: teacher.id, via: actor === 'owner' ? 'approved_request' : r.emailKind === 'school' ? 'school_email' : 'other_email' });
     return teacher;
   }
   // Emails a link that gives the teacher a new key (the old one keeps working until they use it).
@@ -610,9 +610,12 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
           await store.updateTeacherRequest(r.id, { status: 'done', tokenHash: null, confirmedAt: at, decidedAt: at });
           return send(res, 200, { result: 'exists' });
         }
-        if (mail.autoApprove && r.emailKind === 'school') {
+        // school addresses always; other domains (often a district's own) too unless TEACHER_AUTO_APPROVE_ALL=0
+        if (mail.autoApprove && (r.emailKind === 'school' || (r.emailKind === 'other' && mail.autoApproveAll))) {
           const teacher = await giveKey(r, 'signup');
           await store.updateTeacherRequest(r.id, { status: 'approved', auto: true, teacherId: teacher.id, tokenHash: null, confirmedAt: at, decidedAt: at });
+          // a heads-up for keys that went to an address we couldn't tell was a school's; it doesn't hold anything up
+          if (r.emailKind !== 'school' && mail.ownerEmail) await deliver(mail.ownerEmail, emails.newTeacherNotice(mail, { name: r.name, school: r.school, email: r.email })).catch(() => {});
           return send(res, 200, { result: 'key-sent' });
         }
         await store.updateTeacherRequest(r.id, { status: 'review', tokenHash: null, confirmedAt: at });
@@ -1306,7 +1309,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       requireOwner(await requireTeacher(req));
       if (method === 'GET' && path === '/api/admin/teacher-requests') {
         const requests = (await store.listTeacherRequests(200)).filter((r) => r.kind === 'signup').map(requestOut);
-        return send(res, 200, { requests, email: { on: Boolean(sendMail), autoApprove: mail.autoApprove, signupOpen: mail.signupOpen, schoolListOnly: mail.schoolListOnly } });
+        return send(res, 200, { requests, email: { on: Boolean(sendMail), autoApprove: mail.autoApprove, signupOpen: mail.signupOpen, schoolListOnly: mail.schoolListOnly, autoApproveAll: mail.autoApproveAll } });
       }
       const m = /^\/api\/admin\/teacher-requests\/([0-9a-f-]{36})\/(approve|deny)$/.exec(path);
       if (method !== 'POST' || !m) throw new HttpError(404, 'not found');
@@ -1633,7 +1636,10 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       return byEmail;
     }
     const c = classifyEmail(idn.email, mail);
-    if (c.kind !== 'school') {
+    // the same rule as the key form: school domains always; other non-personal domains (often a district's own)
+    // too unless TEACHER_AUTO_APPROVE_ALL=0, with a heads-up email to the owner
+    const allowed = mail.autoApprove && (c.kind === 'school' || (c.kind === 'other' && mail.autoApproveAll && !mail.schoolListOnly));
+    if (!allowed) {
       throw new GoogleError(
         403,
         c.kind === 'personal'
@@ -1644,7 +1650,8 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
     // the key hash is random and never shown: this teacher signs in with Google (or asks for a key later)
     const teacher = { id: randomUUID(), name: idn.name || idn.email.split('@')[0], email: idn.email, keyHash: sha256('teacher:google:' + randomBytes(24).toString('base64url')), googleTag: idn.teacherTag, updatesOff: true };
     await store.createTeacher(teacher);
-    await store.addAudit(`teacher:${teacher.id}`, 'add_teacher', { teacherId: teacher.id, via: 'google' });
+    await store.addAudit(`teacher:${teacher.id}`, 'add_teacher', { teacherId: teacher.id, via: c.kind === 'school' ? 'google' : 'google_other_email' });
+    if (c.kind !== 'school' && mail.ownerEmail) await deliver(mail.ownerEmail, emails.newTeacherNotice(mail, { name: teacher.name, school: `${idn.domain} (signed in with Google)`, email: idn.email })).catch(() => {});
     return store.getTeacher(teacher.id);
   }
   async function canAddStudent(cls) {

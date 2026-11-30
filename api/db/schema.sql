@@ -74,6 +74,8 @@ ALTER TABLE teachers ADD COLUMN IF NOT EXISTS max_students integer;
 -- updates_off: they unsubscribed from updates. Account emails, like a new key, still go.
 ALTER TABLE teachers ADD COLUMN IF NOT EXISTS email text;
 ALTER TABLE teachers ADD COLUMN IF NOT EXISTS updates_off boolean NOT NULL DEFAULT false;
+-- the school a teacher named when they signed up (shown to the owner in /admin)
+ALTER TABLE teachers ADD COLUMN IF NOT EXISTS school text;
 CREATE UNIQUE INDEX IF NOT EXISTS teachers_email_idx ON teachers (lower(email)) WHERE email IS NOT NULL;
 
 -- Requests for a teacher key from the public form, and requests for a new key. Only a hash of the
