@@ -64,3 +64,19 @@ test('the welcome page has no inline scripts, styles or forms, and collects noth
     server.close();
   }
 });
+
+test('the runway cast covers the whole range of skin tones and many hair textures and head coverings', async () => {
+  const { server, call } = await boot();
+  try {
+    const js = (await call('/welcome/welcome.js')).text;
+    const skins = new Set(js.match(/skin: 'tone\d\d'/g));
+    assert.ok(skins.size >= 18, `only ${skins.size} skin tones`);
+    for (const look of ['short-coils', 'locs', 'box-braids', 'afro', 'curls', 'long-straight', 'monolid', 'hijab', 'turban']) assert.ok(js.includes(`'${look}'`), look);
+    // designers take turns only when motion is allowed; the button works either way
+    assert.ok(js.includes('if (still) return; // with less motion'));
+    const page = (await call('/welcome/')).text;
+    assert.ok(page.includes('id="more"'));
+  } finally {
+    server.close();
+  }
+});
