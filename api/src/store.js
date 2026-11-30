@@ -300,32 +300,37 @@ export class MemoryStore {
   }
 
   // ----- retention (see README "Data retention") -----
-  async applyRetention({ answersBefore, inactiveBefore, classesEndedBefore, auditBefore }) {
+  // classCodes limits every rule to students and classes in those classes (a district's own schedule);
+  // the audit rule only runs for the whole site.
+  async applyRetention({ answersBefore, inactiveBefore, classesEndedBefore, auditBefore, classCodes = null }) {
     const out = { events: 0, tasks: 0, students: 0, classes: 0, classStudents: 0, audit: 0 };
+    const only = classCodes ? new Set(classCodes) : null;
+    const inScope = (studentId) => !only || only.has(this.students.get(studentId)?.classCode);
     if (answersBefore) {
       const cut = answersBefore.getTime();
       const n = this.events.length;
-      this.events = this.events.filter((e) => Date.parse(e.at) >= cut);
+      this.events = this.events.filter((e) => Date.parse(e.at) >= cut || !inScope(e.studentId));
       out.events = n - this.events.length;
       const keep = new Set();
       for (const s of this.students.values()) {
         if (s.currentTaskId) keep.add(s.currentTaskId);
         if (s.placement?.taskId) keep.add(s.placement.taskId);
       }
-      for (const [id] of this.tasks) {
-        if ((this.taskAt.get(id) ?? 0) < cut && !keep.has(id)) this.tasks.delete(id), this.taskAt.delete(id), out.tasks++;
+      for (const [id, t] of this.tasks) {
+        if ((this.taskAt.get(id) ?? 0) < cut && !keep.has(id) && inScope(t.studentId)) this.tasks.delete(id), this.taskAt.delete(id), out.tasks++;
       }
     }
     if (inactiveBefore) {
       const cut = inactiveBefore.getTime();
-      for (const [id, at] of [...this.updatedAt]) if (at < cut) this.#dropStudent(id), out.students++;
+      for (const [id, at] of [...this.updatedAt]) if (at < cut && inScope(id)) this.#dropStudent(id), out.students++;
     }
     if (classesEndedBefore) {
       for (const c of [...this.classes.values()]) {
+        if (only && !only.has(c.code)) continue;
         if (c.endsOn && c.endsOn < classesEndedBefore) (out.classStudents += await this.deleteClass(c.code)), out.classes++;
       }
     }
-    if (auditBefore) {
+    if (auditBefore && !only) {
       const n = this.audit.length;
       this.audit = this.audit.filter((a) => Date.parse(a.at) >= auditBefore.getTime());
       out.audit = n - this.audit.length;
@@ -670,28 +675,37 @@ export class PgStore {
   }
 
   // ----- retention (see README "Data retention") -----
-  async applyRetention({ answersBefore, inactiveBefore, classesEndedBefore, auditBefore }) {
+  async applyRetention({ answersBefore, inactiveBefore, classesEndedBefore, auditBefore, classCodes = null }) {
     const out = { events: 0, tasks: 0, students: 0, classes: 0, classStudents: 0, audit: 0 };
+    if (classCodes && !classCodes.length) return out;
+    // $2 is null for the whole site, or the classes a district's own schedule covers
+    const codes = classCodes ? [...classCodes] : null;
     if (answersBefore) {
-      out.events = (await this.pool.query('DELETE FROM events WHERE at < $1', [answersBefore])).rowCount;
+      out.events = (
+        await this.pool.query(
+          'DELETE FROM events e WHERE e.at < $1 AND ($2::text[] IS NULL OR EXISTS (SELECT 1 FROM students s WHERE s.id = e.student_id AND s.class_code = ANY($2)))',
+          [answersBefore, codes],
+        )
+      ).rowCount;
       out.tasks = (
         await this.pool.query(
           `DELETE FROM tasks t WHERE t.created_at < $1 AND NOT EXISTS (
              SELECT 1 FROM students s WHERE s.id = t.student_id
-               AND (s.data->>'currentTaskId' = t.id::text OR s.data->'placement'->>'taskId' = t.id::text))`,
-          [answersBefore],
+               AND (s.data->>'currentTaskId' = t.id::text OR s.data->'placement'->>'taskId' = t.id::text))
+             AND ($2::text[] IS NULL OR EXISTS (SELECT 1 FROM students s WHERE s.id = t.student_id AND s.class_code = ANY($2)))`,
+          [answersBefore, codes],
         )
       ).rowCount;
     }
-    if (inactiveBefore) out.students = (await this.pool.query('DELETE FROM students WHERE updated_at < $1', [inactiveBefore])).rowCount;
+    if (inactiveBefore) out.students = (await this.pool.query('DELETE FROM students WHERE updated_at < $1 AND ($2::text[] IS NULL OR class_code = ANY($2))', [inactiveBefore, codes])).rowCount;
     if (classesEndedBefore) {
-      const r = await this.pool.query("SELECT code FROM classes WHERE data->>'endsOn' IS NOT NULL AND data->>'endsOn' < $1", [classesEndedBefore]);
+      const r = await this.pool.query("SELECT code FROM classes WHERE data->>'endsOn' IS NOT NULL AND data->>'endsOn' < $1 AND ($2::text[] IS NULL OR code = ANY($2))", [classesEndedBefore, codes]);
       for (const { code } of r.rows) {
         out.classStudents += await this.deleteClass(code);
         out.classes++;
       }
     }
-    if (auditBefore) out.audit = (await this.pool.query('DELETE FROM audit_log WHERE at < $1', [auditBefore])).rowCount;
+    if (auditBefore && !codes) out.audit = (await this.pool.query('DELETE FROM audit_log WHERE at < $1', [auditBefore])).rowCount;
     return out;
   }
   async close() {

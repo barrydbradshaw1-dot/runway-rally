@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { SKILL_NAMES_ES } from './skills.es.js';
 import { SKILLS, SKILL_IDS, makeTask, makeExample, gradeAnswer, diagnose, diagnoseEs, storyFor, storyForEs, depthOf, ancestorsOf, descendantsOf } from './skills.js';
+import { standardsFor, standardsBrief } from './standards.js';
 import {
   START_MASTERY,
   STRONG_AT,
@@ -648,8 +649,10 @@ function lastActive(s) {
 }
 
 // What a parent or grandparent sees: plain words, no ranking against other students.
-export function progressSummary(student, { now = Date.now(), tz = 0 } = {}) {
+// standards (standards.js) picks which codes show beside each skill; Georgia's when not given.
+export function progressSummary(student, { now = Date.now(), tz = 0, standards = standardsFor(null) } = {}) {
   const s = normalizeStudent(student);
+  const std = standards.skills;
   const today = dayKey(now, tz);
   const week = [];
   for (let i = 0; i < 7; i++) week.push(dayKey(now - i * DAY, tz));
@@ -671,7 +674,7 @@ export function progressSummary(student, { now = Date.now(), tz = 0 } = {}) {
     .filter((k) => s.mastery[k] < STRONG_AT && (s.skillStats[k]?.answered ?? 0) > 0 && !help.includes(k))
     .sort((a, b) => (s.lastPracticed[b] || '').localeCompare(s.lastPracticed[a] || ''));
   const pct = (m) => Math.round(m * 100);
-  const sk = (k) => ({ id: k, name: SKILLS[k].name, nameEs: SKILL_NAMES_ES[k], percent: pct(s.mastery[k]), standard: SKILLS[k].standard, grade: SKILLS[k].grade });
+  const sk = (k) => ({ id: k, name: SKILLS[k].name, nameEs: SKILL_NAMES_ES[k], percent: pct(s.mastery[k]), standard: std[k].standard, grade: std[k].grade });
   return {
     nickname: s.nickname,
     today,
@@ -680,7 +683,8 @@ export function progressSummary(student, { now = Date.now(), tz = 0 } = {}) {
     placement: s.placement?.status || 'not started',
     strong: strong.map((k) => SKILLS[k].name),
     strongEs: strong.map((k) => SKILL_NAMES_ES[k]),
-    strongStandards: [...new Set(strong.flatMap((k) => SKILLS[k].codes))].sort(),
+    strongStandards: [...new Set(strong.flatMap((k) => std[k].codes))].sort(),
+    standards: standardsBrief(standards),
     workingOn: working.slice(0, 4).map(sk),
     needsHelp: help.map(sk),
     improved: gains.slice(0, 3).map((g) => ({ ...sk(g.k), from: pct(g.from), to: pct(g.to) })),
@@ -690,9 +694,9 @@ export function progressSummary(student, { now = Date.now(), tz = 0 } = {}) {
 
 // The weekly report a teacher prints or saves for a student's family. Built when asked from what is
 // already kept (the daily log and skill levels); nothing new is stored and nothing is sent anywhere.
-export function weeklyReport(student, { now = Date.now(), tz = 0 } = {}) {
+export function weeklyReport(student, { now = Date.now(), tz = 0, standards } = {}) {
   const s = normalizeStudent(student);
-  const base = progressSummary(s, { now, tz });
+  const base = progressSummary(s, { now, tz, ...(standards ? { standards } : {}) });
   const days = [];
   for (let i = 6; i >= 0; i--) {
     const day = dayKey(now - i * DAY, tz);

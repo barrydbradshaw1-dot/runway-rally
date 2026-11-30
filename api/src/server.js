@@ -35,6 +35,8 @@ import {
   setLook,
 } from './logic.js';
 import { createProspects, buildPitch } from './prospects.js';
+import { STATES, STATE_BY_CODE } from './states.js';
+import { standardsFor, standardsBrief } from './standards.js';
 import { emailConfig, makeMailer, cleanEmail, emailKey, classifyEmail, emails, linkSecret, unsubToken, readUnsubToken, GRADES, PERSONAL_EMAIL_MESSAGE, unknownSchoolMessage, SUPPORT_ROLES, DEFAULT_SUPPORT_EMAIL } from './teacher-signup.js';
 
 const MIME = {
@@ -224,6 +226,23 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       classesEndedBefore: retention.classEndDays >= 0 ? isoDay(at - retention.classEndDays * DAY_MS) : null,
       auditBefore: before(retention.auditDays),
     });
+    // A district can ask for its students' data to be kept for less time than the site keeps it.
+    // Each rule then uses the district's number of days where it is shorter.
+    for (const d of await store.listDistricts()) {
+      const keep = keepDaysOf(d);
+      if (!keep) continue;
+      const codes = (await store.listClasses({ districtId: d.id })).map((c) => c.code);
+      if (!codes.length) continue;
+      const shorter = (site) => (site > 0 ? Math.min(site, keep) : keep);
+      const r = await store.applyRetention({
+        answersBefore: before(shorter(retention.answerDays)),
+        inactiveBefore: before(shorter(retention.inactiveDays)),
+        classesEndedBefore: isoDay(at - (retention.classEndDays >= 0 ? Math.min(retention.classEndDays, keep) : keep) * DAY_MS),
+        classCodes: codes,
+      });
+      for (const [k, n] of Object.entries(r)) result[k] = (result[k] || 0) + n;
+      if (Object.values(r).some((n) => n > 0)) await store.addAudit('retention', 'district_retention', { districtId: d.id, keepDays: keep, ...r });
+    }
     if (mail.requestKeepDays > 0) result.teacherRequests = await store.deleteTeacherRequestsBefore(new Date(at - mail.requestKeepDays * DAY_MS));
     if (Object.values(result).some((n) => n > 0)) await store.addAudit('retention', 'retention', result);
     return result;
@@ -367,29 +386,95 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
     students: c.students ?? null,
   });
 
-  // What a class lets its students do. Family progress links and "Delete my data" are on unless the
-  // class's teacher or its district turned them off. A district's choice applies to all its classes.
+  // What a class lets its students and teacher do. Family progress links and "Delete my data" are on
+  // unless the class's teacher or its district turned them off. A district's choice applies to all its
+  // classes, and so do its photo reading switch and its language.
   async function allowFor(cls) {
     const district = cls?.districtId ? await store.getDistrict(cls.districtId) : null;
     return {
       familyLinks: cls?.familyLinks !== false && district?.familyLinks !== false,
       selfDelete: cls?.selfDelete !== false && district?.selfDelete !== false,
-      district: district ? { id: district.id, name: district.name, familyLinks: district.familyLinks !== false, selfDelete: district.selfDelete !== false } : null,
+      photos: district?.photos !== false,
+      spanishFirst: district?.language === 'es',
+      district: district
+        ? {
+            id: district.id,
+            name: district.name,
+            state: district.state || null,
+            familyLinks: district.familyLinks !== false,
+            selfDelete: district.selfDelete !== false,
+            photos: district.photos !== false,
+            language: district.language === 'es' ? 'es' : 'en',
+            keepDays: keepDaysOf(district),
+          }
+        : null,
     };
   }
   const allowForStudent = async (s) => allowFor(s?.classCode ? await store.getClass(s.classCode) : null);
-  const districtOut = (d) => ({ id: d.id, name: d.name, familyLinks: d.familyLinks !== false, selfDelete: d.selfDelete !== false, createdAt: d.createdAt || null, classes: d.classes ?? null, students: d.students ?? null });
+  // the codes shown beside each skill: the district's state's, or Georgia's when it has none
+  const standardsOf = (allow) => standardsFor(allow?.district?.state || null);
+  const skillInfoFor = (std) => Object.fromEntries(Object.entries(CATALOG.skillInfo).map(([id, x]) => [id, { ...x, standard: std.skills[id].standard, codes: std.skills[id].codes, grade: std.skills[id].grade }]));
+  // Spanish first for one student: the teacher's own choice for that student when they made one,
+  // otherwise on when the teacher turned it on before or the student's district is Spanish first.
+  const spanishFirstFor = (s, allow) => (s.spanishFirstSet ? s.spanishFirst === true : s.spanishFirst === true || allow?.spanishFirst === true);
+  const withSpanishFirst = (list, allow) => list.map((s) => ({ ...s, spanishFirst: spanishFirstFor(s, allow) }));
+  const keepDaysOf = (d) => (Number.isInteger(d?.keepDays) && d.keepDays > 0 ? d.keepDays : null);
+  const districtOut = (d) => ({
+    id: d.id,
+    name: d.name,
+    state: d.state || null,
+    ncesId: d.ncesId || null,
+    familyLinks: d.familyLinks !== false,
+    selfDelete: d.selfDelete !== false,
+    photos: d.photos !== false,
+    language: d.language === 'es' ? 'es' : 'en',
+    keepDays: keepDaysOf(d),
+    standards: d.state ? standardsBrief(standardsFor(d.state)) : null,
+    createdAt: d.createdAt || null,
+    classes: d.classes ?? null,
+    students: d.students ?? null,
+  });
   async function cleanDistrictId(raw) {
     if (raw === null || raw === '') return null;
     if (typeof raw !== 'string' || !UUID.test(raw) || !(await store.getDistrict(raw))) throw new HttpError(400, 'unknown district');
     return raw;
   }
-
+  // What the owner may set on a district. Anything left out stays as it is.
+  const MAX_KEEP_DAYS = 3650;
+  function cleanDistrictSettings(body) {
+    const patch = {};
+    for (const k of ['familyLinks', 'selfDelete', 'photos']) {
+      if (body[k] === undefined) continue;
+      if (typeof body[k] !== 'boolean') throw new HttpError(400, `${k} should be true or false`);
+      patch[k] = body[k];
+    }
+    if (body.language !== undefined) {
+      if (body.language !== 'en' && body.language !== 'es') throw new HttpError(400, "language should be 'en' or 'es'");
+      patch.language = body.language;
+    }
+    if (body.keepDays !== undefined) {
+      const n = body.keepDays === '' ? null : body.keepDays;
+      if (n !== null && !(Number.isInteger(n) && n >= 1 && n <= MAX_KEEP_DAYS)) throw new HttpError(400, `keepDays should be a whole number of days from 1 to ${MAX_KEEP_DAYS}, or null to follow the site's schedule`);
+      patch.keepDays = n;
+    }
+    if (body.state !== undefined) {
+      const st = body.state === null || body.state === '' ? null : String(body.state).toUpperCase();
+      if (st !== null && !STATE_BY_CODE[st]) throw new HttpError(400, 'unknown state');
+      patch.state = st;
+    }
+    if (body.ncesId !== undefined) {
+      const id = body.ncesId === null || body.ncesId === '' ? null : String(body.ncesId);
+      if (id !== null && !/^\d{5,12}$/.test(id)) throw new HttpError(400, 'ncesId should be the district\'s NCES number');
+      patch.ncesId = id;
+    }
+    return patch;
+  }
   // The class has the Spanish help ("Ver en español") turned on. Off unless a teacher turns it on.
+  // (or its district is Spanish first, which turns the help on for all its classes)
   async function spanishOn(student) {
     if (!student.classCode) return false;
     const c = await store.getClass(student.classCode);
-    return c?.spanish === true;
+    return c?.spanish === true || (await allowFor(c)).spanishFirst;
   }
 
   // The teacher's assignments that students can play right now (titles only, no problems).
@@ -715,7 +800,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       await store.createStudent(student, sha256(token));
       const recoveryCode = await issueRecoveryCode(student);
       await store.addEvent(student.id, 'session_start');
-      return send(res, 201, { token, recoveryCode, student: pub(student) });
+      return send(res, 201, { token, recoveryCode, student: { ...pub(student), spanishFirst: spanishFirstFor(student, await allowForStudent(student)) } });
     }
 
     // Sign back in on a new device (or after clearing the browser) with the recovery code.
@@ -730,7 +815,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       const token = randomBytes(24).toString('base64url');
       await store.addToken(student.id, sha256(token));
       await store.addEvent(student.id, 'session_recover');
-      return send(res, 200, { token, student: pub(student) });
+      return send(res, 200, { token, student: { ...pub(student), spanishFirst: spanishFirstFor(student, await allowForStudent(student)) } });
     }
 
     // Family progress page: read-only, opened with a private link the student's family keeps.
@@ -740,8 +825,9 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       if (!/^[A-Za-z0-9_-]{32,64}$/.test(key)) throw new HttpError(401, 'this progress link is not valid');
       const found = await store.getStudentByKey('progress', sha256('progress:' + key));
       if (!found) throw new HttpError(404, 'this progress link was replaced or is not valid. Ask for a new one');
-      if (!(await allowForStudent(found)).familyLinks) throw new HttpError(403, "this student's school has turned off family progress links. Ask the teacher how the student is doing");
-      return send(res, 200, progressSummary(found, { now: clock(), tz: tzOf(req) }));
+      const allow = await allowForStudent(found);
+      if (!allow.familyLinks) throw new HttpError(403, "this student's school has turned off family progress links. Ask the teacher how the student is doing");
+      return send(res, 200, progressSummary(found, { now: clock(), tz: tzOf(req), standards: standardsOf(allow) }));
     }
 
     // ----- homework practice: the teacher's own assignments (see homework.js) -----
@@ -762,6 +848,8 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
 
         if (m[2] === 'homework/read') {
           if (method !== 'POST' || m[3]) throw new HttpError(404, 'not found');
+          const allow = await allowFor(await store.getClass(code));
+          if (!allow.photos) throw new HttpError(403, `${allow.district?.name || 'Your district'} has turned off photo reading. You can still type the problems in.`);
           if (!photoReader) throw new HttpError(503, 'Reading photos is turned off on this server. You can still type the problems in.');
           // The photo stays in memory for this one request. It is never saved or logged.
           const img = cleanImage(await readJson(req, 7_500_000));
@@ -964,36 +1052,42 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
           list = [s];
         } else list = await store.listClass(code);
         const cls = await store.getClass(code);
+        const allow = await allowFor(cls);
         await store.addAudit(actorOf(who), 'weekly_report', { classCode: code, students: list.length });
-        const at = { now: clock(), tz: tzOf(req) };
+        const at = { now: clock(), tz: tzOf(req), standards: standardsOf(allow) };
         return send(res, 200, {
           classCode: code,
           title: cls?.contextTitle || cls?.name || null,
-          spanish: cls?.spanish === true,
-          reports: list.map((s) => weeklyReport(s, at)).sort((a, b) => a.nickname.localeCompare(b.nickname)),
+          spanish: cls?.spanish === true || allow.spanishFirst,
+          reports: withSpanishFirst(list, allow).map((s) => weeklyReport(s, at)).sort((a, b) => a.nickname.localeCompare(b.nickname)),
         });
       }
       if (rest.length !== 1) throw new HttpError(404, 'not found');
       const list = await store.listClass(code);
       const cls = await store.getClass(code);
+      const allow = await allowFor(cls);
+      const std = standardsOf(allow);
       const out = {
         classCode: code,
         title: cls?.contextTitle || cls?.name || null,
         endsOn: cls?.endsOn || null,
         joinOpen: cls ? cls.joinOpen !== false : false,
-        spanish: cls?.spanish === true,
+        // the district's Spanish first turns Spanish help on for every class in it
+        spanish: cls?.spanish === true || allow.spanishFirst,
         familyLinks: cls?.familyLinks !== false,
         selfDelete: cls?.selfDelete !== false,
-        allow: await allowFor(cls),
+        allow,
         authorizedAt: cls?.authorization?.at || null,
         authorizedPolicy: cls?.authorization?.policy || null,
         policyVersion: POLICY_VERSION,
         kind: cls ? classOut(cls).kind : 'unregistered',
         skills: CATALOG.skills,
-        skillInfo: CATALOG.skillInfo,
-        students: classSummary(list, { now: clock(), tz: tzOf(req) }),
+        skillInfo: skillInfoFor(std),
+        standards: standardsBrief(std),
+        students: classSummary(withSpanishFirst(list, allow), { now: clock(), tz: tzOf(req) }),
         assignments: (cls?.assignments || []).map(assignmentOut),
-        homework: { photos: Boolean(photoReader) },
+        // photos: reading a photo works for this class; offBy: the district that turned it off
+        homework: { photos: Boolean(photoReader) && allow.photos, offBy: allow.photos ? null : allow.district?.name || null },
       };
       if (lti.hasRoster(cls)) out.roster = await lti.rosterSummary(code, list);
       if (cls?.kind === 'google') {
@@ -1069,7 +1163,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
           const s = await store.getStudent(rest[2]);
           if (!s || s.classCode !== code) return null;
           if (rename) s.nickname = nickname;
-          if (setEs) s.spanishFirst = body.spanishFirst;
+          if (setEs) (s.spanishFirst = body.spanishFirst), (s.spanishFirstSet = true);
           await store.saveStudent(s);
           return s;
         });
@@ -1202,10 +1296,27 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       throw new HttpError(405, 'method not allowed');
     }
 
+    // ----- the state and district dropdowns when the owner adds a district -----
+    {
+      const m = /^\/api\/admin\/district-choices\/([A-Za-z]{2})$/.exec(path);
+      if (m && method === 'GET') {
+        if (limited('admin:' + clientIp(req), 30)) throw new HttpError(429, 'too many attempts, wait a minute');
+        requireOwner(await requireTeacher(req));
+        const code = m[1].toUpperCase();
+        if (!STATE_BY_CODE[code]) throw new HttpError(404, 'unknown state');
+        const st = await prospects.state(code);
+        const districts = (st?.districts || []).map((d) => ({ id: String(d.id), name: d.name, city: d.city || null })).sort((a, b) => a.name.localeCompare(b.name));
+        return send(res, 200, { state: code, stateName: STATE_BY_CODE[code].name, standards: standardsBrief(standardsFor(code)), districts });
+      }
+    }
+
     // ----- districts (owner only) -----
     //   GET    /api/admin/districts                       every district, with class and student counts
-    //   POST   /api/admin/districts        { name }
-    //   PATCH  /api/admin/districts/ID     { name?, familyLinks?, selfDelete? }
+    //   POST   /api/admin/districts        { name, state?, ncesId?, ...settings }
+    //   PATCH  /api/admin/districts/ID     { name?, state?, ncesId?, familyLinks?, selfDelete?, photos?, language?, keepDays? }
+    //   GET    /api/admin/district-choices/GA  one state's school districts (NCES list), for the dropdown
+    //   settings: photos (homework photo reading), language 'en' | 'es' (Spanish first for every student),
+    //   keepDays (delete its students' data after this many days, where shorter than the site's schedule)
     //   DELETE /api/admin/districts/ID/data { confirm: name }  deletes every class in it, with all their students
     //   DELETE /api/admin/districts/ID     removes the district; its classes stay, without a district
     if (path === '/api/admin/districts' || path.startsWith('/api/admin/districts/')) {
@@ -1213,12 +1324,14 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       const who = await requireTeacher(req);
       requireOwner(who);
       if (path === '/api/admin/districts') {
-        if (method === 'GET') return send(res, 200, { districts: (await store.listDistricts()).map(districtOut) });
+        if (method === 'GET') return send(res, 200, { districts: (await store.listDistricts()).map(districtOut), states: STATES.map((x) => ({ code: x.code, name: x.name })) });
         if (method === 'POST') {
           const body = await readJson(req);
           const name = cleanName(body.name, 100);
           if (!name) throw new HttpError(400, "enter the district's name");
-          const d = { id: randomUUID(), name, familyLinks: body.familyLinks !== false, selfDelete: body.selfDelete !== false };
+          const settings = cleanDistrictSettings(body);
+          if (settings.ncesId && (await store.listDistricts()).some((x) => x.ncesId === settings.ncesId)) throw new HttpError(409, `${name} is already in your districts`);
+          const d = { id: randomUUID(), name, familyLinks: true, selfDelete: true, photos: true, language: 'en', keepDays: null, state: null, ncesId: null, ...settings };
           await store.createDistrict(d);
           await store.addAudit('owner', 'add_district', { districtId: d.id });
           return send(res, 201, { district: districtOut(await store.getDistrict(d.id)) });
@@ -1232,14 +1345,13 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       if (method === 'PATCH' && !sub) {
         const body = await readJson(req);
         const patch = {};
+        Object.assign(patch, cleanDistrictSettings(body));
         if (body.name !== undefined) patch.name = cleanName(body.name, 100) || d.name;
-        for (const k of ['familyLinks', 'selfDelete']) {
-          if (body[k] === undefined) continue;
-          if (typeof body[k] !== 'boolean') throw new HttpError(400, `${k} should be true or false`);
-          patch[k] = body[k];
-        }
+        if (!Object.keys(patch).length) throw new HttpError(400, 'nothing to change');
         const saved = await store.updateDistrict(id, patch);
-        await store.addAudit('owner', 'district_settings', { districtId: id, ...(patch.familyLinks !== undefined ? { familyLinks: patch.familyLinks } : {}), ...(patch.selfDelete !== undefined ? { selfDelete: patch.selfDelete } : {}) });
+        // the log keeps which settings changed and to what (no student data is involved)
+        const { name: _n, ...logged } = patch;
+        await store.addAudit('owner', 'district_settings', { districtId: id, ...logged, ...(patch.name !== undefined ? { renamed: true } : {}) });
         return send(res, 200, { district: districtOut(saved) });
       }
       // a district's agreement ended, or it asked for all its data to go: delete every class tagged with it
@@ -1452,8 +1564,9 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
     return withLock(me.id, async () => {
       const student = normalizeStudent(await store.getStudentByTokenHash(sha256(/Bearer (\S+)/.exec(req.headers.authorization)[1])));
       const tz = tzOf(req);
-      // the signed-in student, plus today's goal on her own clock
-      const pub = (s) => ({ ...pubBase(s), today: dailyGoal(s, { now: clock(), tz }) });
+      // the signed-in student, plus today's goal on her own clock (and Spanish first from her district)
+      const firstEs = spanishFirstFor(student, await allowForStudent(student));
+      const pub = (s) => ({ ...pubBase(s), spanishFirst: firstEs, today: dailyGoal(s, { now: clock(), tz }) });
 
       if (method === 'GET' && path === '/api/state') {
         const { familyLinks, selfDelete } = await allowForStudent(student);
