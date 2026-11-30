@@ -5,12 +5,12 @@ import { MemoryStore, PgStore } from '../src/store.js';
 
 // Districts: tag classes by district, let a district turn off family links and self-delete,
 // and delete one district's data at once. Set TEST_DATABASE_URL to run against Postgres too.
-async function boot() {
+async function boot({ readPhoto } = {}) {
   const url = process.env.TEST_DATABASE_URL;
   const store = url ? new PgStore(url) : new MemoryStore();
   await store.init();
   if (url) await store.pool.query('TRUNCATE events, tasks, students, classes, teachers, audit_log, districts CASCADE');
-  const { server } = createApp({ store, env: { NODE_ENV: 'test' }, seed: 3 });
+  const { server, runRetention } = createApp({ store, env: { NODE_ENV: 'test' }, seed: 3, ...(readPhoto ? { readPhoto } : {}) });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (path, { method = 'GET', body, token, headers = {} } = {}) => {
@@ -28,12 +28,12 @@ async function boot() {
     }
     return { status: res.status, json, text };
   };
-  return { server, call, store };
+  return { server, call, store, runRetention };
 }
 const OWNER = { 'x-admin-token': 'dev-admin' };
 
-async function withApp(fn) {
-  const ctx = await boot();
+async function withApp(fn, opts) {
+  const ctx = await boot(opts);
   try {
     await fn(ctx);
   } finally {
@@ -142,4 +142,162 @@ test("deleting a district's data removes every class in it and all their student
     // removing the district keeps the record of what happened and frees its classes
     assert.equal((await call(`/api/admin/districts/${d.id}`, { method: 'DELETE', headers: OWNER })).status, 200);
     assert.equal((await call('/api/admin/districts', { headers: OWNER })).json.districts.length, 0);
+  }));
+
+const PNG = 'data:image/png;base64,' + Buffer.from('a fake photo for the fake reader').toString('base64');
+const DAY = 86_400_000;
+
+test('the owner picks a state, then a district from that state\'s list', () =>
+  withApp(async ({ call }) => {
+    const ga = await call('/api/admin/district-choices/ga', { headers: OWNER });
+    assert.equal(ga.status, 200);
+    assert.equal(ga.json.state, 'GA');
+    assert.equal(ga.json.standards.prefix, 'GA');
+    const gwinnett = ga.json.districts.find((d) => d.name === 'Gwinnett County');
+    assert.ok(gwinnett, 'Georgia districts come from the NCES list in api/data/schools');
+    assert.deepEqual(ga.json.districts.map((d) => d.name), [...ga.json.districts.map((d) => d.name)].sort((a, b) => a.localeCompare(b)), 'sorted by name');
+    assert.equal((await call('/api/admin/district-choices/ZZ', { headers: OWNER })).status, 404);
+    const t = await call('/api/admin/teachers', { method: 'POST', headers: OWNER, body: { name: 'Mr Ito' } });
+    assert.equal((await call('/api/admin/district-choices/GA', { headers: { 'x-admin-token': t.json.key } })).status, 403, 'owner only');
+
+    const made = await call('/api/admin/districts', { method: 'POST', headers: OWNER, body: { name: 'Gwinnett County Public Schools', state: 'ga', ncesId: gwinnett.id } });
+    assert.equal(made.status, 201);
+    assert.equal(made.json.district.state, 'GA');
+    assert.equal(made.json.district.ncesId, '1302550');
+    assert.deepEqual(
+      { photos: made.json.district.photos, language: made.json.district.language, keepDays: made.json.district.keepDays },
+      { photos: true, language: 'en', keepDays: null },
+      'new districts start with photo reading allowed, English first and the site\'s schedule',
+    );
+    assert.equal((await call('/api/admin/districts', { method: 'POST', headers: OWNER, body: { name: 'Gwinnett again', state: 'GA', ncesId: gwinnett.id } })).status, 409, 'the same district twice');
+    assert.equal((await call('/api/admin/districts', { method: 'POST', headers: OWNER, body: { name: 'Nowhere', state: 'ZZ' } })).status, 400);
+    const id = made.json.district.id;
+    for (const bad of [{ keepDays: 0 }, { keepDays: 4000 }, { keepDays: 1.5 }, { keepDays: '30' }, { language: 'fr' }, { photos: 'no' }, { ncesId: 'abc' }]) {
+      assert.equal((await call(`/api/admin/districts/${id}`, { method: 'PATCH', headers: OWNER, body: bad })).status, 400, JSON.stringify(bad));
+    }
+  }));
+
+test('a district can turn off homework photo reading for all its classes', () =>
+  withApp(
+    async ({ call }) => {
+      const { d, T, after, before } = await setup(call);
+      const read = (code) => call(`/api/admin/class/${code}/homework/read`, { method: 'POST', headers: T, body: { image: PNG } });
+      assert.equal((await read(after.code)).status, 200);
+      assert.equal((await call(`/api/admin/class/${after.code}`, { headers: T })).json.homework.photos, true);
+
+      assert.equal((await call(`/api/admin/districts/${d.id}`, { method: 'PATCH', headers: OWNER, body: { photos: false } })).status, 200);
+      for (const code of [after.code, before.code]) {
+        const r = await read(code);
+        assert.equal(r.status, 403);
+        assert.match(r.json.error, /North County Schools has turned off photo reading/);
+        const cls = (await call(`/api/admin/class/${code}`, { headers: T })).json;
+        assert.deepEqual(cls.homework, { photos: false, offBy: 'North County Schools' });
+      }
+      // typing the problems in still works
+      const typed = await call(`/api/admin/class/${after.code}/assignments`, { method: 'POST', headers: T, body: { title: 'Page 12', problems: [{ prompt: 'Solve for x: x + 7 = 12', answer: '5', skill: 'eq_one_step' }] } });
+      assert.equal(typed.status, 201);
+
+      const audit = (await call('/api/admin/audit', { headers: OWNER })).json.entries;
+      const e = audit.find((x) => x.action === 'district_settings');
+      assert.equal(e.detail.photos, false);
+
+      assert.equal((await call(`/api/admin/districts/${d.id}`, { method: 'PATCH', headers: OWNER, body: { photos: true } })).status, 200);
+      assert.equal((await read(after.code)).status, 200);
+    },
+    { readPhoto: async () => ({ problems: [], skipped: [], note: '' }) },
+  ));
+
+test('a Spanish first district shows every student Spanish first; a teacher can still change one student', () =>
+  withApp(async ({ call }) => {
+    const { d, T, after, join } = await setup(call);
+    const s = await join(after.code, 'Lucero');
+    assert.equal(s.student.spanishFirst, false);
+    const cls0 = (await call(`/api/admin/class/${after.code}`, { headers: T })).json;
+    assert.equal(cls0.spanish, false);
+
+    assert.equal((await call(`/api/admin/districts/${d.id}`, { method: 'PATCH', headers: OWNER, body: { language: 'es' } })).status, 200);
+    assert.equal((await call('/api/state', { token: s.token })).json.student.spanishFirst, true, 'a student already in the class');
+    const s2 = await join(after.code, 'Estrella');
+    assert.equal(s2.student.spanishFirst, true, 'a new student');
+    const cls = (await call(`/api/admin/class/${after.code}`, { headers: T })).json;
+    assert.equal(cls.spanish, true, 'Spanish help is on for the whole district');
+    assert.equal(cls.allow.district.language, 'es');
+    assert.ok(cls.students.every((x) => x.spanishFirst));
+
+    // the teacher turns it off for one student who reads English best
+    const id = cls.students.find((x) => x.nickname === 'Lucero').id;
+    const off = await call(`/api/admin/class/${after.code}/student/${id}`, { method: 'PATCH', headers: T, body: { spanishFirst: false } });
+    assert.equal(off.json.spanishFirst, false);
+    assert.equal((await call('/api/state', { token: s.token })).json.student.spanishFirst, false);
+    assert.equal((await call('/api/state', { token: s2.token })).json.student.spanishFirst, true);
+
+    const reports = (await call(`/api/admin/class/${after.code}/reports`, { headers: T })).json;
+    assert.equal(reports.spanish, true);
+    assert.deepEqual(Object.fromEntries(reports.reports.map((r) => [r.nickname, r.spanishFirst])), { Estrella: true, Lucero: false });
+
+    // back to English: students follow the district again, except the one the teacher chose for
+    await call(`/api/admin/districts/${d.id}`, { method: 'PATCH', headers: OWNER, body: { language: 'en' } });
+    assert.equal((await call('/api/state', { token: s2.token })).json.student.spanishFirst, false);
+    assert.equal((await call(`/api/admin/class/${after.code}`, { headers: T })).json.spanish, false);
+  }));
+
+test("a district's own keep-for days delete its students' data sooner, and nobody else's", () =>
+  withApp(async ({ call, runRetention }) => {
+    const { d, after, join } = await setup(call);
+    const other = (await call('/api/admin/classes', { method: 'POST', headers: OWNER, body: { name: 'Elsewhere', agree: true } })).json.class;
+    const inside = await join(after.code, 'Quartz');
+    const outside = await join(other.code, 'Opal');
+    assert.equal((await call(`/api/admin/districts/${d.id}`, { method: 'PATCH', headers: OWNER, body: { keepDays: 30 } })).status, 200);
+    assert.equal((await call('/api/admin/districts', { headers: OWNER })).json.districts[0].keepDays, 30);
+
+    const early = await runRetention(Date.now() + 20 * DAY);
+    assert.equal(early.students, 0, 'not yet');
+    const r = await runRetention(Date.now() + 31 * DAY);
+    assert.equal(r.students, 1);
+    assert.equal((await call('/api/state', { token: inside.token })).status, 401, "the district's student is gone");
+    assert.equal((await call('/api/state', { token: outside.token })).status, 200, 'other classes follow the site schedule');
+    const audit = (await call('/api/admin/audit', { headers: OWNER })).json.entries;
+    const e = audit.find((x) => x.action === 'district_retention');
+    assert.equal(e.detail.districtId, d.id);
+    assert.equal(e.detail.keepDays, 30);
+    assert.equal(e.detail.students, 1);
+
+    // null goes back to the site's schedule
+    assert.equal((await call(`/api/admin/districts/${d.id}`, { method: 'PATCH', headers: OWNER, body: { keepDays: null } })).json.district.keepDays, null);
+  }));
+
+test("teachers and families see the district's state standard codes", () =>
+  withApp(async ({ call }) => {
+    const { d, T, after, join } = await setup(call);
+    const info = async () => (await call(`/api/admin/class/${after.code}`, { headers: T })).json;
+    let cls = await info();
+    assert.equal(cls.standards.prefix, 'GA', 'no state: Georgia, as before');
+    assert.deepEqual(cls.skillInfo.ratio.codes, ['6.NR.4']);
+
+    await call(`/api/admin/districts/${d.id}`, { method: 'PATCH', headers: OWNER, body: { state: 'CA' } });
+    cls = await info();
+    assert.equal(cls.standards.prefix, 'CCSS');
+    assert.equal(cls.standards.mapped, 'state');
+    assert.equal(cls.standards.name, 'California Common Core State Standards for Mathematics');
+    assert.deepEqual(cls.skillInfo.ratio.codes, ['6.RP.A.1']);
+    assert.equal(cls.skillInfo.ratio.standard, '6.RP.A.1');
+    assert.equal(cls.skillInfo.mult_facts.grade, 3);
+    assert.ok(Object.values(cls.skillInfo).every((x) => x.codes.length), 'every skill has a Common Core code');
+
+    await call(`/api/admin/districts/${d.id}`, { method: 'PATCH', headers: OWNER, body: { state: 'NY' } });
+    cls = await info();
+    assert.equal(cls.standards.mapped, 'common-core', 'New York adapted Common Core: codes are labeled Common Core');
+    assert.match(cls.standards.footer, /can be numbered differently/);
+
+    await call(`/api/admin/districts/${d.id}`, { method: 'PATCH', headers: OWNER, body: { state: 'TX' } });
+    cls = await info();
+    assert.equal(cls.standards.prefix, null, 'Texas wrote its own standards: no codes until there is a crosswalk');
+    assert.deepEqual(cls.skillInfo.ratio.codes, []);
+
+    // the family page follows the district too
+    await call(`/api/admin/districts/${d.id}`, { method: 'PATCH', headers: OWNER, body: { state: 'CA' } });
+    const s = await join(after.code, 'Garnet');
+    const key = (await call('/api/progress-link', { method: 'POST', token: s.token })).json.path.split('#k=')[1];
+    const p = (await call('/api/progress', { headers: { 'x-progress-key': key } })).json;
+    assert.equal(p.standards.prefix, 'CCSS');
   }));

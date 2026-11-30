@@ -6,41 +6,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { STATES, STATE_BY_CODE } from './states.js';
 import { SKILLS } from './skills.js';
+import { CCSS } from './standards.js';
 
 export const DEFAULT_DATA_DIR = fileURLToPath(new URL('../data/schools', import.meta.url));
 
-// Common Core State Standards for Mathematics codes each skill practices, at cluster or standard level.
-// Used only when a state's standards are Common Core (basis 'common-core'); other states get topics by domain.
-export const CCSS = {
-  frac_div: ['6.NS.A.1'],
-  dec_mult_div: ['6.NS.B.3'],
-  ratio: ['6.RP.A.1'],
-  unit_rate: ['6.RP.A.2', '6.RP.A.3b'],
-  fdp_convert: ['6.RP.A.3c'],
-  percent_of: ['6.RP.A.3c'],
-  expr_eval: ['6.EE.A.2c'],
-  eq_one_step: ['6.EE.B.7'],
-  inequalities: ['6.EE.B.8', '7.EE.B.4b'],
-  coord_plane: ['6.NS.C.8'],
-  area_volume: ['6.G.A.1', '6.G.A.2', '6.G.A.4'],
-  int_add: ['7.NS.A.1'],
-  percent: ['7.RP.A.3'],
-  int_mult: ['7.NS.A.2'],
-  expr_equiv: ['7.EE.A.1'],
-  eq_two_step: ['7.EE.B.4a'],
-  proportion: ['7.RP.A.2', '7.G.A.1'],
-  circles: ['7.G.B.4'],
-  probability: ['7.SP.C.5', '7.SP.C.7'],
-  exponents: ['8.EE.A.1'],
-  sq_roots: ['8.EE.A.2'],
-  sci_notation: ['8.EE.A.3', '8.EE.A.4'],
-  eq_multi_step: ['8.EE.C.7'],
-  slope: ['8.EE.B.6', '8.F.B.4'],
-  linear_models: ['8.F.B.4', '8.SP.A.3'],
-  systems: ['8.EE.C.8'],
-  pythagorean: ['8.G.B.7', '8.G.B.8'],
-  volume_curved: ['8.G.C.9'],
-};
+// Common Core codes for each skill live in standards.js (the teacher console uses them too).
+export { CCSS };
 
 const DOMAIN_NAMES = {
   RP: 'Ratios and Proportional Relationships',

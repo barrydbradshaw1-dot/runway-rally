@@ -23,13 +23,16 @@ function niceDay(iso) {
   return d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
 }
 
-// A skill name with its Georgia grade and standard codes underneath.
+// A skill name with its grade and standard codes underneath: the codes of the school district's state,
+// or Georgia's when the school has not picked one. Some states show skill names only.
+let PREFIX = 'GA';
 function skillRow(g, right) {
-  const tag = g.standard ? `${g.grade ? `Grade ${g.grade} · ` : ''}GA ${g.standard}` : null;
+  const tag = g.standard ? `${g.grade ? `Grade ${g.grade} · ` : ''}${PREFIX ? `${PREFIX} ` : ''}${g.standard}` : null;
   return h('div', { class: 'skill-row' }, h('span', {}, g.name, tag ? h('span', { class: 'muted small block', text: tag }) : null), h('span', { class: 'muted', text: right }));
 }
 
 function render(p) {
+  if (p.standards) PREFIX = p.standards.prefix;
   const w = p.thisWeek;
   const acc = w.answered ? Math.round((100 * w.correct) / w.answered) : null;
   const section = (title, body) => h('div', { class: 'card stack' }, h('h3', { text: title }), body);
@@ -63,14 +66,14 @@ function render(p) {
     p.strong.length
       ? section(
           'Strong skills',
-          h('div', { class: 'stack' }, h('p', { text: p.strong.join(', ') }), p.strongStandards?.length ? h('p', { class: 'muted small', text: `Georgia standards: ${p.strongStandards.join(', ')}` }) : null),
+          h('div', { class: 'stack' }, h('p', { text: p.strong.join(', ') }), p.strongStandards?.length ? h('p', { class: 'muted small', text: `${p.standards?.mapped === 'common-core' ? 'Common Core' : p.standards?.stateName || 'Georgia'} standards: ${p.strongStandards.join(', ')}` }) : null),
         )
       : null,
     p.placement === 'not started' || p.placement === 'skipped'
       ? h('p', { class: 'muted center small', text: 'Tip: the skills check on the home screen (under "For grown-ups") helps practice start at the right level.' })
       : null,
     w.answered === 0 ? h('p', { class: 'center', text: 'No practice yet this week. Ten to fifteen minutes most days works best.' }) : null,
-    h('p', { class: 'muted center small', text: 'Percentages show how steady each skill is, not a grade. Codes like 7.PAR.3 are Georgia K-12 Mathematics Standards, so you can match them to what is taught in class. This page only reads progress and cannot change anything.' }),
+    h('p', { class: 'muted center small', text: `Percentages show how steady each skill is, not a grade. ${p.standards?.footer || 'Codes like 7.PAR.3 are Georgia K-12 Mathematics Standards, so you can match them to what is taught in class.'} This page only reads progress and cannot change anything.` }),
   );
 }
 

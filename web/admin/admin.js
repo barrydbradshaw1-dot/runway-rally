@@ -250,7 +250,7 @@ async function classesScreen(notice = '') {
   clearInterval(state.timer);
   state.data = null;
   const owner = state.me?.kind === 'owner';
-  const [{ classes, usage }, { teachers, defaults }, requests, emailInfo, { districts }] = await Promise.all([
+  const [{ classes, usage }, { teachers, defaults }, requests, emailInfo, { districts, states = [] }] = await Promise.all([
     api('/api/admin/classes'),
     owner ? api('/api/admin/teachers') : Promise.resolve({ teachers: [], defaults: null }),
     owner ? api('/api/admin/teacher-requests').catch(() => null) : null,
@@ -384,7 +384,6 @@ async function classesScreen(notice = '') {
 
   const districtPanel = owner
     ? (() => {
-        const dName = h('input', { type: 'text', maxlength: 100, placeholder: 'Example: Gwinnett County Public Schools', required: true });
         const dErr = h('p', { class: 'error', role: 'alert' });
         const setting = async (d, body, done) => {
           try {
@@ -409,25 +408,104 @@ async function classesScreen(notice = '') {
           await api(`/api/admin/districts/${d.id}`, { method: 'DELETE' });
           await classesScreen(`${d.name} was removed.`);
         };
+        const keepFor = async (d) => {
+          const raw = prompt(`Delete ${d.name}'s student data after how many days? Students who have not played for that many days are deleted, answer history older than that is deleted, and classes are deleted that many days after their end date (whichever comes first with the site's own schedule). Leave it empty to follow the site's schedule.`, d.keepDays ?? '');
+          if (raw === null) return;
+          const keepDays = raw.trim() === '' ? null : Number(raw.trim());
+          if (keepDays !== null && !(Number.isInteger(keepDays) && keepDays >= 1 && keepDays <= 3650)) return alert('Type a whole number of days from 1 to 3650, or leave it empty.');
+          await setting(d, { keepDays }, keepDays ? `${d.name}'s student data is now deleted after ${keepDays} days.` : `${d.name} follows the site's schedule again.`);
+        };
+        const stateName = (code) => states.find((x) => x.code === code)?.name || code;
+        const statePick = (label, current, onchange) =>
+          h('select', { 'aria-label': label, onchange }, h('option', { value: '', text: current ? 'No state' : 'Pick a state' }), states.map((x) => h('option', { value: x.code, text: x.name, selected: x.code === current })));
+        const yesNo = (on, onText, offText) => (on ? onText : offText);
+        const standardsText = (d) => {
+          if (!d.state) return "Georgia's codes (no state picked)";
+          if (!d.standards) return '';
+          return d.standards.mapped === 'state' ? `${d.standards.name}` : d.standards.mapped === 'common-core' ? `Common Core codes (${d.standards.name} are built on them)` : `Skill names only (${d.standards.name} codes not matched yet)`;
+        };
+
+        // Add a district: pick the state, then the district from that state's list (NCES), or type a name.
+        const OTHER = '__other__';
+        const addState = statePick('State', '', () => loadChoices());
+        const addDistrict = h('select', { 'aria-label': 'District', disabled: true }, h('option', { value: '', text: 'Pick a state first' }));
+        const typedName = h('input', { type: 'text', maxlength: 100, placeholder: 'Type the district name', hidden: true, 'aria-label': 'District name' });
+        let choices = [];
+        addDistrict.addEventListener('change', () => {
+          typedName.hidden = addDistrict.value !== OTHER;
+          if (!typedName.hidden) typedName.focus();
+        });
+        async function loadChoices() {
+          dErr.textContent = '';
+          typedName.hidden = true;
+          const code = addState.value;
+          addDistrict.replaceChildren(h('option', { value: '', text: code ? 'Loading districts...' : 'Pick a state first' }));
+          addDistrict.disabled = true;
+          if (!code) return;
+          try {
+            const r = await api(`/api/admin/district-choices/${code}`);
+            choices = r.districts;
+            const taken = new Set(districts.map((d) => d.ncesId).filter(Boolean));
+            addDistrict.replaceChildren(
+              h('option', { value: '', text: choices.length ? `Pick one of ${choices.length} districts in ${r.stateName}` : `No district list for ${r.stateName} yet` }),
+              choices.filter((c) => !taken.has(c.id)).map((c) => h('option', { value: c.id, text: c.city ? `${c.name} (${c.city})` : c.name })),
+              h('option', { value: OTHER, text: 'Not on the list: type the name' }),
+            );
+            addDistrict.disabled = false;
+            if (!choices.length) (addDistrict.value = OTHER), (typedName.hidden = false);
+          } catch (ex) {
+            dErr.textContent = ex.message;
+          }
+        }
+        const addForm = h(
+          'form',
+          {
+            class: 'row',
+            onsubmit: async (e) => {
+              e.preventDefault();
+              dErr.textContent = '';
+              const state = addState.value || null;
+              const picked = choices.find((c) => c.id === addDistrict.value);
+              const name = picked ? picked.name : typedName.value.trim();
+              if (!state) return (dErr.textContent = 'Pick the state first.');
+              if (!name) return (dErr.textContent = 'Pick the district, or choose "Not on the list" and type its name.');
+              try {
+                const r = await api('/api/admin/districts', { method: 'POST', body: { name, state, ncesId: picked ? picked.id : null } });
+                await classesScreen(`${r.district.name} was added. Pick it beside its teachers and classes.`);
+              } catch (ex) {
+                dErr.textContent = ex.message;
+              }
+            },
+          },
+          h('label', {}, 'State', addState),
+          h('label', {}, 'District', addDistrict),
+          typedName,
+          h('button', { class: 'primary', type: 'submit', text: 'Add district' }),
+        );
+
         return h(
           'section',
           { class: 'panel', 'aria-labelledby': 'dist-h' },
           h('h2', { id: 'dist-h', text: 'Districts' }),
-          h('p', { class: 'muted', text: "Put each school district's classes in its district, so you can find and delete one district's data together when its agreement ends. A district can also turn off family progress links and students deleting their own data, for all its classes. Classes a teacher makes go into the teacher's district. For Brightspace, add \"districtId\" to that platform in LTI_PLATFORMS so its courses are tagged on launch." }),
+          h('p', { class: 'muted', text: "Put each school district's classes in its district, so you can find and delete one district's data together when its agreement ends. Each district's settings apply to all its classes: family progress links, students deleting their own data, homework photo reading, Spanish first for every student, how long its student data is kept, and which state's standard codes teachers and families see. Classes a teacher makes go into the teacher's district. For Brightspace, add \"districtId\" to that platform in LTI_PLATFORMS so its courses are tagged on launch." }),
           districts.length
             ? h('div', { class: 'tablewrap' }, h('table', { class: 'plain' },
-                h('thead', {}, h('tr', {}, h('th', { text: 'District' }), h('th', { text: 'Classes' }), h('th', { text: 'Students' }), h('th', { text: 'Family links' }), h('th', { text: 'Students delete own data' }), h('th', { text: '' }))),
+                h('thead', {}, h('tr', {}, h('th', { text: 'District' }), h('th', { text: 'Classes' }), h('th', { text: 'Students' }), h('th', { text: 'State standards' }), h('th', { text: 'Photo reading' }), h('th', { text: 'Language' }), h('th', { text: 'Keep data' }), h('th', { text: 'Family links' }), h('th', { text: 'Students delete own data' }), h('th', { text: '' }))),
                 h('tbody', {}, districts.map((d) => h('tr', {},
-                  h('td', { text: d.name }),
+                  h('td', {}, d.name, h('span', { class: 'sub', text: [d.state ? stateName(d.state) : null, d.ncesId ? `NCES ${d.ncesId}` : null].filter(Boolean).join(' · ') })),
                   h('td', { text: d.classes ?? 0 }),
                   h('td', { text: d.students ?? 0 }),
+                  h('td', {}, statePick(`State for ${d.name}`, d.state, (e) => setting(d, { state: e.target.value || null }, e.target.value ? `${d.name} now shows ${stateName(e.target.value)}'s standards where Runway Rally has them.` : `${d.name} shows Georgia's codes again.`)), h('span', { class: 'sub', text: standardsText(d) })),
+                  h('td', {}, h('button', { class: 'ghost small', 'aria-pressed': d.photos ? 'true' : 'false', 'aria-label': `Photo reading for ${d.name}`, text: yesNo(d.photos, 'Allowed', 'Off'), onclick: () => setting(d, { photos: !d.photos }, d.photos ? `Homework photo reading is off for every class in ${d.name}. Teachers there can still type problems in.` : `Teachers in ${d.name} can use homework photo reading again.`) })),
+                  h('td', {}, h('button', { class: 'ghost small', 'aria-pressed': d.language === 'es' ? 'true' : 'false', 'aria-label': `Spanish first for ${d.name}`, text: d.language === 'es' ? 'Spanish first' : 'English first', onclick: () => setting(d, { language: d.language === 'es' ? 'en' : 'es' }, d.language === 'es' ? `${d.name} is back to English first. Students a teacher set to Spanish first keep it.` : `Every student in ${d.name} now sees Spanish first, with English under it. Teachers can still change one student.`) })),
+                  h('td', {}, h('button', { class: 'ghost small', 'aria-label': `How long ${d.name} keeps data`, text: d.keepDays ? `${d.keepDays} days` : 'Site schedule', onclick: () => keepFor(d).catch((ex) => alert(ex.message)) })),
                   h('td', {}, h('button', { class: 'ghost small', 'aria-pressed': d.familyLinks ? 'true' : 'false', text: d.familyLinks ? 'Allowed' : 'Off', onclick: () => setting(d, { familyLinks: !d.familyLinks }, d.familyLinks ? `Family progress links are off for every class in ${d.name}. Links families already have stop working.` : `Family progress links are allowed again in ${d.name}.`) })),
                   h('td', {}, h('button', { class: 'ghost small', 'aria-pressed': d.selfDelete ? 'true' : 'false', text: d.selfDelete ? 'Allowed' : 'Off', onclick: () => setting(d, { selfDelete: !d.selfDelete }, d.selfDelete ? `Students in ${d.name} can no longer delete their own data; their teacher or you can.` : `Students in ${d.name} can delete their own data again.`) })),
                   h('td', {}, h('button', { class: 'danger', text: 'Delete all data', onclick: () => deleteData(d) }), h('button', { class: 'ghost', text: 'Remove', onclick: () => remove(d) })),
                 ))),
               ))
             : h('p', { class: 'empty', text: 'No districts yet.' }),
-          h('form', { class: 'row', onsubmit: async (e) => { e.preventDefault(); try { const r = await api('/api/admin/districts', { method: 'POST', body: { name: dName.value } }); await classesScreen(`${r.district.name} was added. Pick it beside its teachers and classes.`); } catch (ex) { dErr.textContent = ex.message; } } }, dName, h('button', { class: 'primary', type: 'submit', text: 'Add district' })),
+          addForm,
           dErr,
         );
       })()
@@ -547,7 +625,10 @@ function managePanel() {
       }
     },
   });
-  const spanishRow = kind !== 'unregistered'
+  const districtEs = allow?.district?.language === 'es';
+  const spanishRow = kind !== 'unregistered' && districtEs
+    ? h('div', { class: 'row' }, h('p', { text: `Spanish first: ${allow.district.name} has every student see each problem in Spanish first, with English under it, for all its classes. Spanish help is on. You can still change one student with Spanish first on their row.` }))
+    : kind !== 'unregistered'
     ? h(
         'div',
         { class: 'row' },
@@ -614,7 +695,7 @@ function managePanel() {
     spanishRow,
     familyRow,
     selfDeleteRow,
-    districtName ? h('p', { class: 'muted', text: `This class is in ${districtName}.` }) : null,
+    districtName ? h('p', { class: 'muted', text: `This class is in ${districtName}.${allow.district.keepDays ? ` ${districtName} has its students' data deleted after ${allow.district.keepDays} days: students who have not played that long, answers older than that, and classes that long after their end date.` : ''}` }) : null,
     kind === 'manual' ? h('div', { class: 'row' }, h('label', {}, 'Last day of class', end), save) : null,
     approval,
     retentionNote(),
@@ -656,6 +737,7 @@ function homeworkPanel() {
         ? 'Turn your own assignment into a commission: take a photo of a blank copy, or type the problems in. You check every problem and answer before students see it.'
         : 'Turn your own assignment into a commission by typing the problems in. You check every problem and answer before students see it.',
     }),
+    homework.offBy ? h('p', { class: 'muted', text: `${homework.offBy} has turned off photo reading, so no photos are sent to our AI provider for this class.` }) : null,
     assignments.length
       ? h(
           'div',
@@ -718,7 +800,7 @@ function assignmentScreen(existing) {
   const draft = existing
     ? { title: existing.title, live: existing.live, problems: existing.problems.map((p) => ({ ...p, hints: [...(p.hints || [])], flag: null })) }
     : { title: '', live: false, problems: [] };
-  const skillIds = Object.keys(skills).sort((a, b) => (skillInfo[a]?.grade ?? 0) - (skillInfo[b]?.grade ?? 0));
+  const skillIds = Object.keys(skills).sort((a, b) => (skillInfo[a]?.grade ?? 99) - (skillInfo[b]?.grade ?? 99));
   const blank = () => ({ prompt: '', answer: '', skill: '', hints: ['', '', ''], flag: null });
   if (!draft.problems.length) draft.problems.push(blank());
 
@@ -737,7 +819,7 @@ function assignmentScreen(existing) {
       'select',
       { 'aria-label': `Problem ${k + 1} skill` },
       h('option', { value: '', text: 'Pick the skill…' }),
-      skillIds.map((id) => h('option', { value: id, text: `${skills[id]}${skillInfo[id] ? ` (grade ${skillInfo[id].grade})` : ''}`, selected: p.skill === id })),
+      skillIds.map((id) => h('option', { value: id, text: `${skills[id]}${skillInfo[id]?.grade ? ` (grade ${skillInfo[id].grade})` : ''}`, selected: p.skill === id })),
     );
     skill.addEventListener('change', () => (p.skill = skill.value));
     const hints = [0, 1, 2].map((j) => {
@@ -887,7 +969,7 @@ const REPORT_TEXT = {
       'When a problem is hard, the game shows hints one step at a time. Encourage trying each step before the last hint, which gives the answer.',
     ],
     lastPlayed: (d) => `Last played: ${d}`,
-    footer: 'Percentages show how steady a skill is, not a grade. Codes like 7.PAR.3 are Georgia K-12 Mathematics Standards, so you can match them to what is taught in class.',
+    footer: 'Percentages show how steady a skill is, not a grade.',
     from: 'Runway Rally math practice',
   },
   es: {
@@ -913,7 +995,7 @@ const REPORT_TEXT = {
       'Cuando un problema es difícil, el juego da pistas paso a paso. Anímele a intentar cada paso antes de la última pista, que da la respuesta.',
     ],
     lastPlayed: (d) => `Última vez que practicó: ${d}`,
-    footer: 'Los porcentajes muestran qué tan firme está cada habilidad; no son una calificación. Los códigos como 7.PAR.3 son los Estándares de Matemáticas K-12 de Georgia, para que pueda compararlos con lo que se enseña en clase.',
+    footer: 'Los porcentajes muestran qué tan firme está cada habilidad; no son una calificación.',
     from: 'Práctica de matemáticas Runway Rally',
   },
 };
@@ -921,7 +1003,9 @@ const REPORT_TEXT = {
 function reportCard(r, lang, classTitle) {
   const T = REPORT_TEXT[lang];
   const name = (g) => (lang === 'es' && g.nameEs ? g.nameEs : g.name);
-  const tag = (g) => (g.standard ? `${g.grade ? `${lang === 'es' ? 'Grado' : 'Grade'} ${g.grade} · ` : ''}GA ${g.standard}` : '');
+  // the codes of the district's state (Georgia's when it has none); some states show skill names only
+  const prefix = r.standards ? r.standards.prefix : 'GA';
+  const tag = (g) => (g.standard ? `${g.grade ? `${lang === 'es' ? 'Grado' : 'Grade'} ${g.grade} · ` : ''}${prefix ? `${prefix} ` : ''}${g.standard}` : '');
   const row = (g, right) => h('li', {}, h('span', {}, name(g), h('span', { class: 'sub', text: tag(g) })), h('span', { class: 'right', text: right }));
   const w = r.thisWeek;
   const acc = w.answered ? `${Math.round((100 * w.correct) / w.answered)}%` : '—';
@@ -951,7 +1035,7 @@ function reportCard(r, lang, classTitle) {
     r.needsHelp.length ? section(T.help, h('p', { class: 'sub', text: T.helpTip }), h('ul', {}, r.needsHelp.map((g) => row(g, `${g.percent}%`)))) : null,
     r.strong.length ? section(T.strong, h('p', { text: (lang === 'es' ? r.strongEs : r.strong).join(', ') })) : null,
     section(T.atHome, h('ul', { class: 'tips' }, T.tips.map((t) => h('li', { text: t })))),
-    h('p', { class: 'sub', text: T.footer }),
+    h('p', { class: 'sub', text: [T.footer, r.standards ? (lang === 'es' ? r.standards.footerEs : r.standards.footer) : ''].filter(Boolean).join(' ') }),
   );
 }
 
@@ -1003,7 +1087,7 @@ function csvCell(v) {
 function exportCsv() {
   const { students, skills } = state.data;
   const ids = Object.keys(skills);
-  const rows = [['Nickname', 'Answered', 'Accuracy %', 'Commissions', ...ids.map((k) => `${skills[k]}${state.data.skillInfo?.[k] ? ` (${state.data.skillInfo[k].standard})` : ''} mastery %`), ...ids.map((k) => `${skills[k]} answered`), 'Daily goal met (last 7 days)', 'Last played', 'Favorite areas', 'Needs help with']];
+  const rows = [['Nickname', 'Answered', 'Accuracy %', 'Commissions', ...ids.map((k) => `${skills[k]}${state.data.skillInfo?.[k]?.standard ? ` (${state.data.skillInfo[k].standard})` : ''} mastery %`), ...ids.map((k) => `${skills[k]} answered`), 'Daily goal met (last 7 days)', 'Last played', 'Favorite areas', 'Needs help with']];
   for (const s of sortedStudents(students, ids)) {
     rows.push([s.nickname, s.answered, s.accuracy ?? '', s.commissions, ...ids.map((k) => ((s.attempts?.[k] ?? 0) > 0 ? Math.round(s.mastery[k] * 100) : '')), ...ids.map((k) => s.attempts?.[k] ?? 0), s.goalDaysThisWeek ?? '', s.lastActive ?? '', s.topAreas.map((a) => AREA_LABELS[a] || a).join('; '), s.needsHelpWith.map((k) => skills[k]).join('; ')]);
   }
@@ -1064,7 +1148,7 @@ function dashboard() {
   const table = h(
     'table',
     {},
-    h('thead', {}, h('tr', {}, h('th', { text: 'Student' }), ids.map((k) => h('th', {}, skills[k], state.data.skillInfo?.[k] ? h('span', { class: 'sub', text: `GA ${state.data.skillInfo[k].standard}` }) : null)), h('th', { text: 'Accuracy' }), h('th', { text: 'Recent accuracy' }), h('th', { text: 'Skills check' }), h('th', { text: 'Commissions' }), h('th', { text: 'Daily goal met' }), h('th', { text: 'Last played' }), h('th', { text: 'Favorite areas' }), h('th', { text: '' }))),
+    h('thead', {}, h('tr', {}, h('th', { text: 'Student' }), ids.map((k) => h('th', {}, skills[k], state.data.skillInfo?.[k]?.standard ? h('span', { class: 'sub', text: `${state.data.standards ? state.data.standards.prefix || '' : 'GA'} ${state.data.skillInfo[k].standard}`.trim() }) : null)), h('th', { text: 'Accuracy' }), h('th', { text: 'Recent accuracy' }), h('th', { text: 'Skills check' }), h('th', { text: 'Commissions' }), h('th', { text: 'Daily goal met' }), h('th', { text: 'Last played' }), h('th', { text: 'Favorite areas' }), h('th', { text: '' }))),
     h(
       'tbody',
       {},
