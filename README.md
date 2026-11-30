@@ -236,6 +236,31 @@ All sounds are made in code with Web Audio (`web/sound.js`): no sound files, not
 - **Deleting a class:** type the class code under Class data and press Delete. Every student in it goes with it. This is how to meet a school's deletion request (Georgia's Student Data Privacy Act asks for 45 days).
 - **Audit log:** each deletion, rename, export, retention run and teacher change is logged with counts only, never nicknames. The owner can read it at `GET /api/admin/audit`.
 
+## Teacher sign-up and email
+
+Teachers get a free key on their own, without the owner handing each one out.
+
+1. A teacher fills in the form at **`/teachers/`** (linked from the console's sign-in screen): name, school, school email, grade they teach, and a box confirming they teach or work at a school.
+2. Runway Rally emails a link. They open it and press **Confirm** (a press, because some school email filters open every link to scan it).
+3. **School addresses get their key right away**, by email, with how to start: sign in at `/admin/`, create and name a class, share the code. School means a public district address (`name@gwinnett.k12.ga.us`, any `k12.xx.us`), a `.edu` address, or a domain on your `SCHOOL_DOMAINS` list (for districts like `cobbk12.org` or `fultonschools.org` that don't use k12.xx.us).
+4. **Everything else waits for you** under **Teacher requests** in the owner's console, marked "personal email" (Gmail and the like) or "not a known school domain". **Approve** emails them a key; **Turn down** sends a polite note (only if they confirmed their address) with an optional line from you.
+
+The key is only ever in the teacher's email: never on a screen, in the console or in a log, and only its hash is kept, as before. A teacher who loses it asks at `/teachers/#lost` (also linked from the console) and gets a link by email that gives them a new key; the old one stops working then. Asking for a key again with an address that already has one sends that same link instead of making a second account.
+
+**Abuse controls.** Free keys still have the per-teacher limits (5 classes, 150 students). On top of that: a key needs a working inbox at that address; non-school addresses wait for a person; the form has a hidden field bots fill in and a minimum fill-in time; each IP can send 5 requests in 10 minutes and each address 3 a day; the lost-key form answers the same whether or not an address has an account; links work once and for 24 hours. `TEACHER_BLOCKED_DOMAINS` drops requests from a domain, `TEACHER_AUTO_APPROVE=0` sends every request to you, `TEACHER_SIGNUP=0` closes the form, and **Remove** on a teacher ends their access.
+
+**Update emails.** Under **Email teachers**, the owner writes a subject and a plain-text message (`{name}` becomes each teacher's name), presses **Preview**, **Send me a test** (to `OWNER_EMAIL`), then **Send to N teachers**. Every update ends with an unsubscribe link and your `BUSINESS_ADDRESS`, and carries one-click unsubscribe headers for Gmail and Yahoo. Teachers can also turn updates off or on in their console. Key emails still go to teachers who unsubscribed. Sends go one at a time (`EMAIL_SEND_GAP_MS`, default 600) and only the counts are logged. Teachers the owner adds by hand get updates once you give them an email (**Email** button, or the optional email when adding).
+
+**Setting up email (Resend).** Nothing is sent until this is done; requests still collect in the console.
+
+1. Make a free account at resend.com (or use one you have) and add your domain under **Domains**.
+2. Resend shows a few DNS records (an MX and a TXT for sending, and a DKIM TXT). Add them where your domain's DNS is managed, then press **Verify** in Resend. Also add a DMARC TXT record named `_dmarc` with `v=DMARC1; p=none;`, which Gmail and Yahoo expect from bulk senders.
+3. Create an API key with sending access.
+4. In `.env`: `RESEND_API_KEY`, `EMAIL_FROM` (an address at the verified domain, like `Runway Rally <hello@yourdomain>`), `OWNER_EMAIL`, `BUSINESS_ADDRESS`, and optionally `EMAIL_REPLY_TO` and `SCHOOL_DOMAINS`. See `.env.example`.
+5. Redeploy, then ask for a key at `/teachers/` with your own address to try it.
+
+For trying things on a laptop, `EMAIL_PROVIDER=log` prints emails to the server log instead of sending them (refused when `NODE_ENV=production`, because emails hold keys).
+
 **Upgrading an existing server.** Classes made before this version were never registered, so new students can't join them. Their current students keep playing. Sign in as the owner: those codes show as "Not registered". Press **Let students join** to keep a code, or create a new class and share its new code.
 
 | Method and path | Who | Purpose |
@@ -249,7 +274,15 @@ All sounds are made in code with Web Audio (`web/sound.js`): no sound files, not
 | `GET /api/admin/class/:code/student/:id/export` | owner, teacher, Brightspace | download everything kept about one student as JSON |
 | `DELETE /api/admin/class/:code/student/:id` | owner, teacher, Brightspace | delete one student |
 | `DELETE /api/admin/class/:code` `{confirm: code}` | owner, teacher, Brightspace | delete the class and all its students |
-| `GET`, `POST /api/admin/teachers` | owner | list or add teachers |
+| `GET`, `POST /api/admin/teachers` `{name, email?}` | owner | list or add teachers |
+| `PATCH /api/admin/teachers/:id` `{email}` | owner | set or clear a teacher's email (`null` clears it) |
+| `POST /api/teacher-requests` `{name, school, email, grade, iAmTeacher}` | anyone | ask for a key; emails a confirm link |
+| `POST /api/teacher-requests/lost` `{email}` | anyone | email a link for a new key (same answer for any address) |
+| `POST /api/teacher-requests/confirm` `{token}` | anyone with the emailed link | confirm the email; school addresses get a key by email |
+| `GET /api/admin/teacher-requests`, `POST .../:id/approve`, `POST .../:id/deny` `{note?}` | owner | the request queue |
+| `GET /api/admin/emails`, `POST /api/admin/emails/preview`, `/test`, `/send` `{subject, body, expect}` | owner | update emails to every subscribed teacher |
+| `PATCH /api/admin/me` `{updates}` | teacher | turn update emails on or off |
+| `POST /api/teacher-email/unsubscribe` `{token}` or `?t=` | anyone with the emailed link | stop update emails |
 | `POST /api/admin/teachers/:id/key`, `DELETE /api/admin/teachers/:id` | owner | new key, or remove |
 | `GET /api/admin/audit` | owner | the last 200 audit entries |
 | `GET /api/admin/prospects/states`, `GET /api/admin/prospects/state/:ST` | owner | sales targets: states, and one state's districts and schools |
@@ -279,6 +312,7 @@ The server deletes old data on its own, once when it starts and then every 24 ho
 | A student who stops playing (profile, mastery, codes) | 730 days after they last played | `RETENTION_INACTIVE_DAYS=730` |
 | A class with a last day set, and all its students | 30 days after that day | `RETENTION_CLASS_END_DAYS=30` |
 | Audit log | 1,095 days | `RETENTION_AUDIT_DAYS=1095` |
+| Teacher key requests (name, school, email, grade) | 90 days | `TEACHER_REQUEST_KEEP_DAYS=90` |
 | Daily totals and progress snapshots | 35 days (already trimmed as students play) | none |
 
 When a school's agreement ends, set the class's last day (or delete the class) so its data goes within 30 days. Nightly backups keep 14 copies, so deleted data can stay in a backup for up to 14 more days. Each run logs its counts to the server log and the audit log.
@@ -312,7 +346,7 @@ openssl asks for the passphrase. Container logs are rotated (5 files of 10 MB pe
 
 ## Safety notes for the pilot
 
-- Only a class code and nickname are collected (or, via Brightspace, an opaque user hash and an auto nickname). No names, emails, locations or free chat unless you opt in with `LTI_STORE_NAMES=1`.
+- Only a class code and nickname are collected from students (or, via Brightspace, an opaque user hash and an auto nickname). No names, emails, locations or free chat unless you opt in with `LTI_STORE_NAMES=1`. Teachers who sign up give their name, school, grade and work email; that is adult account data, not student data.
 - Nicknames are filtered (see "Privacy controls"). No word list catches everything, so teachers should glance at their class list; Rename fixes anything that slips through.
 - Each teacher has their own key, stored only as a SHA-256 hash and shown once. A teacher sees only the classes they created or were given. Brightspace instructors get course-scoped signed sessions. `ADMIN_TOKEN` belongs to the server owner alone; don't share it with teachers.
 - Students can join only a class created in the console. Codes are 8 characters from a 31-letter alphabet (about 850 billion possibilities), and joins are limited to 20 tries a minute per IP.

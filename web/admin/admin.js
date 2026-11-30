@@ -133,7 +133,7 @@ function loginScreen(msg = '') {
       },
     },
     h('label', {}, 'Teacher key', token),
-    h('p', { class: 'muted', text: 'Each teacher has their own key. Whoever runs Runway Rally for your school can give you one.' }),
+    h('p', { class: 'muted' }, 'Each teacher has their own key. No key yet? ', h('a', { href: '/teachers/', text: 'Get a free teacher key' }), '. Lost yours? ', h('a', { href: '/teachers/#lost', text: 'Get a new one' }), '.'),
     err,
     go,
   );
@@ -154,7 +154,12 @@ async function classesScreen(notice = '') {
   clearInterval(state.timer);
   state.data = null;
   const owner = state.me?.kind === 'owner';
-  const [{ classes, usage }, { teachers, defaults }] = await Promise.all([api('/api/admin/classes'), owner ? api('/api/admin/teachers') : Promise.resolve({ teachers: [], defaults: null })]);
+  const [{ classes, usage }, { teachers, defaults }, requests, emailInfo] = await Promise.all([
+    api('/api/admin/classes'),
+    owner ? api('/api/admin/teachers') : Promise.resolve({ teachers: [], defaults: null }),
+    owner ? api('/api/admin/teacher-requests').catch(() => null) : null,
+    owner ? api('/api/admin/emails').catch(() => null) : null,
+  ]);
   const teacherName = (id) => teachers.find((t) => t.id === id)?.name || '';
 
   const err = h('p', { class: 'error', role: 'alert' });
@@ -234,9 +239,21 @@ async function classesScreen(notice = '') {
     }
   }
 
+  async function editEmail(t) {
+    const v = prompt(`Email for ${t.name} (for update emails and getting a new key). Leave empty to remove it.`, t.email || '');
+    if (v === null) return;
+    try {
+      await api(`/api/admin/teachers/${t.id}`, { method: 'PATCH', body: { email: v.trim() || null } });
+      await classesScreen(`Email saved for ${t.name}.`);
+    } catch (ex) {
+      alert(ex.message);
+    }
+  }
+
   const teacherPanel = owner
     ? (() => {
         const tName = h('input', { type: 'text', maxlength: 60, placeholder: "Teacher's name", required: true });
+        const tEmail = h('input', { type: 'email', maxlength: 254, placeholder: 'Email (optional)' });
         const tErr = h('p', { class: 'error', role: 'alert' });
         const keyBox = (label, key) => h('div', { class: 'notice' }, h('p', { text: label }), h('p', { class: 'mono key', text: key }), h('p', { class: 'muted', text: 'Copy it now and give it to the teacher privately. It will not be shown again.' }));
         const slot = h('div');
@@ -247,13 +264,14 @@ async function classesScreen(notice = '') {
           h('p', { class: 'muted', text: `Each teacher signs in with their own key and sees only their own classes. Keep the admin token to yourself. Each key can hold ${defaults?.maxClasses ? `up to ${defaults.maxClasses} classes` : 'any number of classes'} and ${defaults?.maxStudents ? `${defaults.maxStudents} students` : 'any number of students'} unless you give that teacher their own limits.` }),
           slot,
           teachers.length
-            ? h('div', { class: 'tablewrap' }, h('table', { class: 'plain' }, h('thead', {}, h('tr', {}, h('th', { text: 'Name' }), h('th', { text: 'Classes' }), h('th', { text: 'Students' }), h('th', { text: '' }))), h('tbody', {}, teachers.map((t) => h('tr', {}, h('td', { text: t.limits?.custom ? `${t.name} (own limits)` : t.name }), h('td', { text: ofLimit(t.classes ?? 0, t.limits?.maxClasses, '') .trim() }), h('td', { text: ofLimit(t.students ?? 0, t.limits?.maxStudents, '').trim() }), h('td', {},
+            ? h('div', { class: 'tablewrap' }, h('table', { class: 'plain' }, h('thead', {}, h('tr', {}, h('th', { text: 'Name' }), h('th', { text: 'Classes' }), h('th', { text: 'Students' }), h('th', { text: '' }))), h('tbody', {}, teachers.map((t) => h('tr', {}, h('td', {}, t.limits?.custom ? `${t.name} (own limits)` : t.name, h('span', { class: 'sub', text: t.email ? `${t.email}${t.updatesOff ? ' · no updates' : ''}` : 'no email' })), h('td', { text: ofLimit(t.classes ?? 0, t.limits?.maxClasses, '') .trim() }), h('td', { text: ofLimit(t.students ?? 0, t.limits?.maxStudents, '').trim() }), h('td', {},
                 h('button', { text: 'Limits', onclick: () => editLimits(t) }),
+                h('button', { text: 'Email', onclick: () => editEmail(t) }),
                 h('button', { text: 'New key', onclick: async () => { if (!confirm(`Give ${t.name} a new key? Their old key stops working.`)) return; const r = await api(`/api/admin/teachers/${t.id}/key`, { method: 'POST' }); slot.replaceChildren(keyBox(`New key for ${t.name}:`, r.key)); } }),
                 h('button', { class: 'ghost', text: 'Remove', onclick: async () => { if (!confirm(`Remove ${t.name}? Their key stops working. Their classes and students stay, and you can give the classes to another teacher.`)) return; await api(`/api/admin/teachers/${t.id}`, { method: 'DELETE' }); classesScreen(`${t.name} was removed.`); } }),
               ))))))
             : h('p', { class: 'empty', text: 'No teachers yet.' }),
-          h('form', { class: 'row', onsubmit: async (e) => { e.preventDefault(); try { const r = await api('/api/admin/teachers', { method: 'POST', body: { name: tName.value } }); await classesScreen(); document.querySelector('#t-h')?.parentElement.querySelector('div')?.replaceChildren(keyBox(`Key for ${r.teacher.name}:`, r.key)); } catch (ex) { tErr.textContent = ex.message; } } }, tName, h('button', { class: 'primary', type: 'submit', text: 'Add teacher' })),
+          h('form', { class: 'row', onsubmit: async (e) => { e.preventDefault(); try { const r = await api('/api/admin/teachers', { method: 'POST', body: { name: tName.value, email: tEmail.value.trim() || undefined } }); await classesScreen(); document.querySelector('#t-h')?.parentElement.querySelector('div')?.replaceChildren(keyBox(`Key for ${r.teacher.name}:`, r.key)); } catch (ex) { tErr.textContent = ex.message; } } }, tName, tEmail, h('button', { class: 'primary', type: 'submit', text: 'Add teacher' })),
           tErr,
         );
       })()
@@ -265,7 +283,10 @@ async function classesScreen(notice = '') {
     fullNote,
     h('section', { class: 'panel', 'aria-labelledby': 'c-h' }, h('h2', { id: 'c-h', text: 'Classes' }), classes.length ? h('div', { class: 'tablewrap' }, h('table', { class: 'plain' }, h('thead', {}, h('tr', {}, h('th', { text: 'Name' }), h('th', { text: 'Code' }), h('th', { text: 'Students' }), h('th', { text: 'Status' }), owner ? h('th', { text: 'Teacher' }) : null, h('th', { text: '' }))), h('tbody', {}, rows))) : h('p', { class: 'empty', text: 'No classes yet. Create one below and share its code with your students.' })),
     h('section', { class: 'panel', 'aria-labelledby': 'n-h' }, h('h2', { id: 'n-h', text: 'Create a class' }), h('p', { class: 'muted', text: 'Runway Rally makes a code students type to join, like K7QM-4XPA. Only codes made here work.' }), make),
+    owner ? requestsPanel(requests) : null,
     teacherPanel,
+    owner ? emailPanel(emailInfo) : null,
+    !owner && state.me?.kind === 'teacher' && state.me.email ? updatesPanel() : null,
     h('section', { class: 'panel' }, h('h2', { text: 'How long data is kept' }), retentionNote(), h('p', { class: 'muted' }, 'Read the full ', policyLink(), '.')),
   );
 }
@@ -930,6 +951,106 @@ function dashboard() {
   state.timer = setInterval(() => {
     if (!document.hidden) reload(true);
   }, 30000);
+}
+
+// ----- owner: teacher sign-up requests -----
+const REQ_STATUS = { unconfirmed: 'Email not confirmed yet', review: 'Waiting for you', approved: 'Key sent', denied: 'Turned down', done: 'Already a teacher' };
+const when = (iso) => (iso ? new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
+function requestsPanel(data) {
+  if (!data) return h('section', { class: 'panel' }, h('h2', { text: 'Teacher requests' }), h('p', { class: 'error', text: 'Could not load teacher requests.' }));
+  const open = data.requests.filter((r) => r.status === 'review' || r.status === 'unconfirmed');
+  const recent = data.requests.filter((r) => r.status !== 'review' && r.status !== 'unconfirmed').slice(0, 10);
+  const act = async (r, what) => {
+    try {
+      if (what === 'approve') {
+        if (!confirm(`Send ${r.name} a teacher key at ${r.email}?`)) return;
+        await api(`/api/admin/teacher-requests/${r.id}/approve`, { method: 'POST' });
+        return classesScreen(`Key emailed to ${r.email}.`);
+      }
+      const note = prompt(`Turn down ${r.name}? They get a polite email if they confirmed their address. Add a short note (optional):`, '');
+      if (note === null) return;
+      const out = await api(`/api/admin/teacher-requests/${r.id}/deny`, { method: 'POST', body: { note } });
+      return classesScreen(out.emailed ? `Turned down. ${r.email} got a polite note.` : 'Turned down. No email was sent.');
+    } catch (ex) {
+      alert(ex.message);
+    }
+  };
+  const row = (r, buttons) =>
+    h('tr', {},
+      h('td', {}, r.name, h('span', { class: 'sub', text: r.school || '' })),
+      h('td', {}, r.email, h('span', { class: 'sub', text: r.why || '' })),
+      h('td', { text: r.grade ? (r.grade === 'Other' ? 'Other' : `Grade ${r.grade}`) : '' }),
+      h('td', {}, REQ_STATUS[r.status] || r.status, h('span', { class: 'sub', text: [when(r.createdAt), r.auto ? 'automatic' : null, r.mailOff ? 'email was off, no link sent' : null].filter(Boolean).join(' · ') })),
+      h('td', {}, buttons ? [h('button', { text: 'Approve', disabled: !data.email.on, onclick: () => act(r, 'approve') }), h('button', { class: 'ghost', text: 'Turn down', onclick: () => act(r, 'deny') })] : null),
+    );
+  const table = (rows, buttons) => h('div', { class: 'tablewrap' }, h('table', { class: 'plain' }, h('thead', {}, h('tr', {}, ['Teacher', 'Email', 'Grade', 'Status', ''].map((t) => h('th', { text: t })))), h('tbody', {}, rows.map((r) => row(r, buttons)))));
+  return h(
+    'section',
+    { class: 'panel', 'aria-labelledby': 'r-h' },
+    h('h2', { id: 'r-h', text: open.length ? `Teacher requests (${open.length} open)` : 'Teacher requests' }),
+    h('p', { class: 'muted' }, 'Teachers ask at ', h('a', { href: '/teachers/', target: '_blank', rel: 'noopener', text: '/teachers/' }), '. ', data.email.autoApprove ? 'School addresses (k12 districts, .edu and your SCHOOL_DOMAINS list) get their key by email as soon as they confirm. Others wait here for you.' : 'Every request waits here for you (TEACHER_AUTO_APPROVE=0).', data.email.signupOpen ? '' : ' The form is closed (TEACHER_SIGNUP=0).'),
+    data.email.on ? null : h('p', { class: 'notice', text: "Email isn't set up yet, so no links or keys can be sent. Requests still show here. See README, Teacher sign-up and email." }),
+    open.length ? table(open, true) : h('p', { class: 'empty', text: 'Nothing waiting.' }),
+    recent.length ? h('details', {}, h('summary', { text: 'Recently handled' }), table(recent, false)) : null,
+  );
+}
+
+// ----- owner: update emails to every teacher -----
+function emailPanel(info) {
+  if (!info) return h('section', { class: 'panel' }, h('h2', { text: 'Email teachers' }), h('p', { class: 'error', text: 'Could not load email settings.' }));
+  const subject = h('input', { type: 'text', maxlength: 150, placeholder: 'Subject, like New this month in Runway Rally' });
+  const body = h('textarea', { rows: 8, maxlength: 20000, placeholder: 'Hi {name},\n\nWrite your update here. {name} becomes each teacher\'s name.' });
+  const out = h('div');
+  const err = h('p', { class: 'error', role: 'alert' });
+  const draft = () => ({ subject: subject.value, body: body.value });
+  const run = (fn) => async () => {
+    err.textContent = '';
+    try {
+      await fn();
+    } catch (ex) {
+      err.textContent = ex.message;
+    }
+  };
+  const missing = [
+    info.on ? null : 'email is not set up (RESEND_API_KEY and EMAIL_FROM)',
+    info.businessAddress ? null : 'BUSINESS_ADDRESS is empty (the law needs a postal address in update emails)',
+    info.ownerEmail ? null : 'OWNER_EMAIL is empty (where test emails go)',
+  ].filter(Boolean);
+  return h(
+    'section',
+    { class: 'panel', 'aria-labelledby': 'e-h' },
+    h('h2', { id: 'e-h', text: 'Email teachers' }),
+    h('p', { class: 'muted', text: `${info.subscribed} of ${info.teachers} teachers get updates (${info.withEmail} have an email). Every update has an unsubscribe link; key emails still go to everyone.${info.from ? ` Sent from ${info.from}.` : ''}` }),
+    missing.length ? h('div', { class: 'notice' }, h('p', { text: 'Before you can send:' }), h('ul', {}, missing.map((m) => h('li', { text: m })))) : null,
+    info.running ? h('p', { class: 'notice', text: 'An update is sending now. Refresh in a minute to see the count.' }) : null,
+    h('div', { class: 'stack' }, h('label', {}, 'Subject', subject), h('label', {}, 'Message (plain text)', body)),
+    h('div', { class: 'row' },
+      h('button', { text: 'Preview', onclick: run(async () => { const p = await api('/api/admin/emails/preview', { method: 'POST', body: draft() }); out.replaceChildren(h('div', { class: 'notice' }, h('p', { class: 'stamp', text: `From ${p.from} · Subject: ${p.subject}` }), h('pre', { class: 'mailpreview', text: p.text }))); }) }),
+      h('button', { text: 'Send me a test', disabled: !info.on || !info.ownerEmail, onclick: run(async () => { const r = await api('/api/admin/emails/test', { method: 'POST', body: draft() }); out.replaceChildren(h('p', { class: 'notice', text: `Test sent to ${r.sentTo}.` })); }) }),
+      h('button', { class: 'primary', text: `Send to ${info.subscribed} teachers`, disabled: !info.on || !info.businessAddress || !info.subscribed || info.running, onclick: run(async () => {
+        if (!confirm(`Send "${subject.value}" to ${info.subscribed} teachers? This can't be undone.`)) return;
+        const r = await api('/api/admin/emails/send', { method: 'POST', body: { ...draft(), expect: info.subscribed } });
+        await classesScreen(`Sending to ${r.recipients} teachers. Refresh in a minute to see how many went.`);
+      }) }),
+    ),
+    err,
+    out,
+    info.history?.length ? h('details', {}, h('summary', { text: 'Past updates' }), h('ul', {}, info.history.map((x) => h('li', { text: `${when(x.at)}: ${x.sent} sent${x.failed ? `, ${x.failed} failed` : ''} of ${x.recipients}` })))) : null,
+  );
+}
+
+// ----- teacher: their own update emails -----
+function updatesPanel() {
+  const box = h('input', { type: 'checkbox', checked: state.me.updates, onchange: async (e) => {
+    try {
+      await api('/api/admin/me', { method: 'PATCH', body: { updates: e.target.checked } });
+      state.me.updates = e.target.checked;
+    } catch (ex) {
+      e.target.checked = !e.target.checked;
+      alert(ex.message);
+    }
+  } });
+  return h('section', { class: 'panel' }, h('h2', { text: 'Email' }), h('label', { class: 'check' }, box, h('span', { text: `Email me Runway Rally updates at ${state.me.email}` })), h('p', { class: 'muted', text: 'Emails about your account, like a new key, always come.' }));
 }
 
 async function reload(quiet = false) {

@@ -34,6 +34,7 @@ import {
   setLook,
 } from './logic.js';
 import { createProspects, buildPitch } from './prospects.js';
+import { emailConfig, makeMailer, cleanEmail, emailKey, classifyEmail, emails, linkSecret, unsubToken, readUnsubToken, GRADES } from './teacher-signup.js';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -130,7 +131,7 @@ export function cleanNickname(raw, env = process.env) {
 
 // The privacy policy a teacher agrees to when making a class. Change it when the policy changes,
 // so the console can ask teachers to look again.
-export const POLICY_VERSION = '2026-11-24';
+export const POLICY_VERSION = '2026-11-30';
 
 export function cleanClassCode(raw) {
   if (typeof raw !== 'string') return null;
@@ -145,7 +146,7 @@ class HttpError extends Error {
   }
 }
 
-export function createApp({ store = makeStore(), env = process.env, seed, fetchImpl, now, readPhoto } = {}) {
+export function createApp({ store = makeStore(), env = process.env, seed, fetchImpl, now, readPhoto, mailer } = {}) {
   const rng = seed === undefined ? () => Math.random() : mulberry32(seed);
   const webDir = resolve(env.WEB_DIR || fileURLToPath(new URL('../../web', import.meta.url)));
   const production = env.NODE_ENV === 'production';
@@ -179,6 +180,11 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       maxStudents: maxStudents || null,
     };
   }
+  // Teacher sign-up and email (teacher-signup.js). sendMail is null when email is not set up.
+  const mail = emailConfig(env);
+  const sendMail = mailer !== undefined ? mailer : makeMailer(mail, { fetchImpl: fetchImpl || globalThis.fetch });
+  const unsubSecret = linkSecret(env);
+  const bulk = { running: false, last: null };
   // Sales targeting data for the owner (see prospects.js and api/tools/build-school-data.mjs).
   const prospects = createProspects(env.PROSPECTS_DATA_DIR ? { dataDir: resolve(env.PROSPECTS_DATA_DIR) } : {});
   // Homework practice: reading a photo of an assignment needs ANTHROPIC_API_KEY (see homework.js).
@@ -212,6 +218,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       classesEndedBefore: retention.classEndDays >= 0 ? isoDay(at - retention.classEndDays * DAY_MS) : null,
       auditBefore: before(retention.auditDays),
     });
+    if (mail.requestKeepDays > 0) result.teacherRequests = await store.deleteTeacherRequestsBefore(new Date(at - mail.requestKeepDays * DAY_MS));
     if (Object.values(result).some((n) => n > 0)) await store.addAudit('retention', 'retention', result);
     return result;
   }
@@ -361,10 +368,239 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
     return task && !task.answered ? task : null;
   }
 
+  // ---------------- teacher sign-up and email helpers ----------------
+  const iso = (ms) => new Date(ms).toISOString();
+  const reqHash = (token) => sha256('treq:' + token);
+  const linkFor = (mode, token) => `${mail.publicUrl}/teachers/#${mode}=${token}`;
+  // Sends one email. Fails with a message a person can act on, never with the provider's details.
+  async function deliver(to, message) {
+    if (!sendMail) throw new HttpError(503, "email isn't set up on the server yet, so nothing can be sent");
+    try {
+      await sendMail({ to, ...message });
+    } catch (err) {
+      console.error('email failed:', err.message);
+      throw new HttpError(502, "we couldn't send the email just now. Please try again in a few minutes");
+    }
+  }
+  const requestOut = (r) => ({
+    id: r.id,
+    kind: r.kind,
+    name: r.name,
+    school: r.school || null,
+    grade: r.grade || null,
+    email: r.email,
+    emailKind: r.emailKind || null,
+    why: r.why || null,
+    status: r.status,
+    auto: r.auto === true,
+    mailOff: r.mailOff === true,
+    createdAt: r.createdAt,
+    confirmedAt: r.confirmedAt || null,
+    decidedAt: r.decidedAt || null,
+  });
+  // Makes the teacher and emails them their key. The key is never shown on screen or kept.
+  async function giveKey(r, actor) {
+    if (await store.getTeacherByEmail(emailKey(r.email))) throw new HttpError(409, 'a teacher with that email already has a key. They can get a new one from the lost-key form');
+    const key = newTeacherKey();
+    const teacher = { id: randomUUID(), name: r.name, email: r.email, keyHash: sha256('teacher:' + key) };
+    await store.createTeacher(teacher);
+    const { maxClasses, maxStudents } = limitsOf({});
+    try {
+      await deliver(r.email, emails.welcome(mail, { name: r.name, key, maxClasses, maxStudents }));
+    } catch (err) {
+      await store.deleteTeacher(teacher.id);
+      throw err;
+    }
+    await store.addAudit(actor, 'add_teacher', { teacherId: teacher.id, via: actor === 'owner' ? 'approved_request' : 'school_email' });
+    return teacher;
+  }
+  // Emails a link that gives the teacher a new key (the old one keeps working until they use it).
+  async function startRekey(teacher) {
+    const token = randomBytes(32).toString('base64url');
+    const r = {
+      id: randomUUID(),
+      kind: 'rekey',
+      name: teacher.name,
+      email: teacher.email,
+      teacherId: teacher.id,
+      status: 'unconfirmed',
+      tokenHash: reqHash(token),
+      tokenExpires: iso(clock() + mail.linkHours * 3_600_000),
+      createdAt: iso(clock()),
+    };
+    await store.createTeacherRequest(r);
+    await deliver(teacher.email, emails.rekeyLink(mail, { name: teacher.name, link: linkFor('newkey', token), hours: mail.linkHours }));
+  }
+  const tooMany = async (email) => (await store.countTeacherRequests(emailKey(email), iso(clock() - DAY_MS))) >= 3;
+  const cleanText = (raw, max) => (typeof raw === 'string' ? raw.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, max) : '');
+  function updateDraft(body) {
+    const subject = cleanText(body.subject, 150).replace(/\s+/g, ' ');
+    const text = cleanText(body.body, 20_000);
+    if (!subject) throw new HttpError(400, 'write a subject');
+    if (!text) throw new HttpError(400, 'write the message');
+    return { subject, body: text };
+  }
+  const unsubUrl = (teacherId) => `${mail.publicUrl}/teachers/#unsub=${unsubToken(unsubSecret, teacherId)}`;
+  async function emailStatus() {
+    const all = await store.listTeachers();
+    const subscribed = (await store.listMailableTeachers()).length;
+    const history = (await store.listAudit(500)).filter((a) => a.action === 'email_update').slice(0, 10);
+    return {
+      on: Boolean(sendMail),
+      provider: mail.provider,
+      from: sendMail ? mail.from : null,
+      ownerEmail: mail.ownerEmail,
+      businessAddress: mail.businessAddress,
+      autoApprove: mail.autoApprove,
+      signupOpen: mail.signupOpen,
+      teachers: all.length,
+      withEmail: all.filter((t) => t.email).length,
+      subscribed,
+      running: bulk.running,
+      last: bulk.last,
+      history: history.map((a) => ({ at: a.at, ...a.detail })),
+    };
+  }
+  async function sendToAll(draft, recipients) {
+    bulk.running = true;
+    let sent = 0;
+    let failed = 0;
+    for (const t of recipients) {
+      try {
+        await sendMail({ to: t.email, ...emails.update(mail, { ...draft, name: t.name, unsubscribeUrl: unsubUrl(t.id) }) });
+        sent++;
+      } catch (err) {
+        failed++;
+        console.error('update email failed:', err.message);
+      }
+      if (mail.sendGapMs) await new Promise((r) => setTimeout(r, mail.sendGapMs));
+    }
+    bulk.running = false;
+    bulk.last = { at: iso(clock()), recipients: recipients.length, sent, failed };
+    await store.addAudit('owner', 'email_update', { recipients: recipients.length, sent, failed });
+  }
+
   // ---------------- API routes ----------------
   async function api(req, res, url) {
     const { method } = req;
     const path = url.pathname;
+
+    // ----- teacher sign-up (public): ask for a key, confirm the email, get the key by email -----
+    if (method === 'POST' && (path === '/api/teacher-requests' || path === '/api/teacher-requests/lost')) {
+      if (path === '/api/teacher-requests' && !mail.signupOpen) throw new HttpError(503, 'Teacher sign-up is closed right now. Please email us instead');
+      if (limited('signup:' + clientIp(req), 5, 10 * 60_000)) throw new HttpError(429, 'too many requests from here. Try again in a few minutes');
+      const body = await readJson(req);
+      const done = () => send(res, 202, { ok: true, emailOn: Boolean(sendMail) });
+      // a hidden field people never see: bots that fill it in get a normal answer and nothing happens
+      if (body.website) return done();
+      const email = cleanEmail(body.email);
+      if (!email) throw new HttpError(400, 'enter your email address, like name@school.org');
+      const cls = classifyEmail(email, mail);
+      if (path === '/api/teacher-requests/lost') {
+        // the same answer whether or not the email has an account, so the form can't be used to find teachers
+        const teacher = await store.getTeacherByEmail(emailKey(email));
+        if (teacher && sendMail && !(await tooMany(email))) await startRekey(teacher);
+        return done();
+      }
+      const name = cleanName(body.name);
+      const school = cleanName(body.school, 100);
+      const grade = GRADES.includes(String(body.grade)) ? String(body.grade) : null;
+      if (name.length < 2) throw new HttpError(400, 'enter your name');
+      if (school.length < 2) throw new HttpError(400, 'enter your school');
+      if (!grade) throw new HttpError(400, 'pick the grade you teach');
+      if (body.iAmTeacher !== true) throw new HttpError(400, 'tick the box to confirm you teach or work at a school');
+      if (!(Number(body.elapsedMs) >= 3000)) throw new HttpError(400, 'that was very fast. Check the form, then press Send again');
+      if (cls.kind === 'blocked' || (await tooMany(email))) return done();
+      const existing = await store.getTeacherByEmail(emailKey(email));
+      if (existing) {
+        if (sendMail) await startRekey(existing);
+        return done();
+      }
+      const token = randomBytes(32).toString('base64url');
+      const r = {
+        id: randomUUID(),
+        kind: 'signup',
+        name,
+        school,
+        grade,
+        email,
+        emailKind: cls.kind,
+        why: cls.why,
+        status: 'unconfirmed',
+        tokenHash: reqHash(token),
+        tokenExpires: iso(clock() + mail.linkHours * 3_600_000),
+        createdAt: iso(clock()),
+        mailOff: !sendMail,
+      };
+      await store.createTeacherRequest(r);
+      if (sendMail) {
+        try {
+          await deliver(email, emails.confirm(mail, { name, link: linkFor('confirm', token), hours: mail.linkHours }));
+        } catch (err) {
+          await store.updateTeacherRequest(r.id, { mailOff: true });
+          throw err;
+        }
+      }
+      return done();
+    }
+
+    if (method === 'POST' && path === '/api/teacher-requests/confirm') {
+      if (limited('confirm:' + clientIp(req), 20, 10 * 60_000)) throw new HttpError(429, 'too many tries. Wait a few minutes');
+      const body = await readJson(req);
+      const gone = () => new HttpError(410, 'That link has expired or was already used. You can ask again from the teacher sign-up page');
+      if (typeof body.token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(body.token)) throw gone();
+      const found = await store.getTeacherRequestByToken(reqHash(body.token));
+      if (!found || found.status !== 'unconfirmed' || Date.parse(found.tokenExpires) < clock()) throw gone();
+      return withLock('treq:' + found.id, async () => {
+        const r = await store.getTeacherRequest(found.id);
+        if (r.status !== 'unconfirmed') throw gone();
+        const at = iso(clock());
+        if (r.kind === 'rekey') {
+          const t = await store.getTeacher(r.teacherId);
+          if (!t || emailKey(t.email) !== emailKey(r.email)) {
+            await store.updateTeacherRequest(r.id, { status: 'done', tokenHash: null, decidedAt: at });
+            throw gone();
+          }
+          const key = newTeacherKey();
+          await deliver(r.email, emails.newKey(mail, { name: t.name, key }));
+          await store.setTeacherKey(t.id, sha256('teacher:' + key));
+          await store.updateTeacherRequest(r.id, { status: 'done', tokenHash: null, confirmedAt: at, decidedAt: at });
+          await store.addAudit(`teacher:${t.id}`, 'new_teacher_key', { teacherId: t.id, via: 'email' });
+          return send(res, 200, { result: 'new-key' });
+        }
+        if (await store.getTeacherByEmail(emailKey(r.email))) {
+          await store.updateTeacherRequest(r.id, { status: 'done', tokenHash: null, confirmedAt: at, decidedAt: at });
+          return send(res, 200, { result: 'exists' });
+        }
+        if (mail.autoApprove && r.emailKind === 'school') {
+          const teacher = await giveKey(r, 'signup');
+          await store.updateTeacherRequest(r.id, { status: 'approved', auto: true, teacherId: teacher.id, tokenHash: null, confirmedAt: at, decidedAt: at });
+          return send(res, 200, { result: 'key-sent' });
+        }
+        await store.updateTeacherRequest(r.id, { status: 'review', tokenHash: null, confirmedAt: at });
+        // these two are courtesy notes: a failure doesn't undo the confirmation
+        await deliver(r.email, emails.review(mail, { name: r.name })).catch(() => {});
+        if (mail.ownerEmail) await deliver(mail.ownerEmail, emails.ownerNotice(mail, { name: r.name, school: r.school, email: r.email, why: r.why })).catch(() => {});
+        return send(res, 200, { result: 'review' });
+      });
+    }
+
+    // Stop update emails. Mail apps call this straight from the List-Unsubscribe header (one click),
+    // and the link in each email opens /teachers/ which calls it.
+    if (path === '/api/teacher-email/unsubscribe') {
+      const fromQuery = url.searchParams.get('t');
+      if (method === 'GET') {
+        res.writeHead(303, { location: `/teachers/#unsub=${encodeURIComponent(fromQuery || '')}`, 'cache-control': 'no-store' });
+        return res.end();
+      }
+      if (method !== 'POST') throw new HttpError(405, 'method not allowed');
+      if (limited('unsub:' + clientIp(req), 30)) throw new HttpError(429, 'too many tries, wait a minute');
+      const token = fromQuery || (await readJson(req)).token;
+      const id = readUnsubToken(unsubSecret, token);
+      if (!id) throw new HttpError(400, "that unsubscribe link isn't right. Reply to any of our emails and we'll take you off");
+      if (await store.setTeacherUpdates(id, false)) await store.addAudit(`teacher:${id}`, 'email_unsubscribe', {});
+      return send(res, 200, { ok: true });
+    }
 
     if (method === 'POST' && path === '/api/session') {
       const body = await readJson(req);
@@ -678,8 +914,23 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       const who = await requireTeacher(req);
       const common = { retention, policyVersion: POLICY_VERSION };
       if (who.role === 'owner') return send(res, 200, { kind: 'owner', ...common });
-      if (who.role === 'teacher') return send(res, 200, { kind: 'teacher', name: who.name, usage: await teacherUsage({ id: who.teacherId, ...who }), ...common });
+      if (who.role === 'teacher') {
+        const t = await store.getTeacher(who.teacherId);
+        return send(res, 200, { kind: 'teacher', name: who.name, email: t?.email || null, updates: Boolean(t?.email) && !t?.updatesOff, usage: await teacherUsage({ id: who.teacherId, ...who }), ...common });
+      }
       return send(res, 200, { kind: 'lti', classCode: who.classCode, title: who.title, ...common });
+    }
+
+    // a teacher turns update emails on or off for themselves
+    if (method === 'PATCH' && path === '/api/admin/me') {
+      if (limited('admin:' + clientIp(req), 30)) throw new HttpError(429, 'too many attempts, wait a minute');
+      const who = await requireTeacher(req);
+      if (who.role !== 'teacher') throw new HttpError(403, 'only a teacher account has email settings');
+      const body = await readJson(req);
+      if (typeof body.updates !== 'boolean') throw new HttpError(400, 'updates should be true or false');
+      await store.setTeacherUpdates(who.teacherId, body.updates);
+      await store.addAudit(`teacher:${who.teacherId}`, body.updates ? 'email_subscribe' : 'email_unsubscribe', {});
+      return send(res, 200, { updates: body.updates });
     }
 
     // ----- classes: a teacher creates a class and gets a code that cannot be guessed -----
@@ -752,8 +1003,14 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
           const body = await readJson(req);
           const name = cleanName(body.name);
           if (!name) throw new HttpError(400, "enter the teacher's name");
+          let email = null;
+          if (body.email) {
+            email = cleanEmail(body.email);
+            if (!email) throw new HttpError(400, "that email doesn't look right");
+            if (await store.getTeacherByEmail(emailKey(email))) throw new HttpError(409, 'another teacher already has that email');
+          }
           const key = newTeacherKey();
-          const teacher = { id: randomUUID(), name, keyHash: sha256('teacher:' + key) };
+          const teacher = { id: randomUUID(), name, keyHash: sha256('teacher:' + key), ...(email ? { email } : {}) };
           await store.createTeacher(teacher);
           await store.addAudit('owner', 'add_teacher', { teacherId: teacher.id });
           return send(res, 201, { teacher: { id: teacher.id, name }, key });
@@ -771,16 +1028,96 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       // the owner gives one teacher more (or fewer) classes or students; null goes back to the default
       if (method === 'PATCH' && !sub) {
         const body = await readJson(req);
-        const maxClasses = cleanLimit(body.maxClasses ?? null, 'Classes');
-        const maxStudents = cleanLimit(body.maxStudents ?? null, 'Students');
-        if (!(await store.setTeacherLimits(id, { maxClasses, maxStudents }))) throw new HttpError(404, 'teacher not found');
-        await store.addAudit('owner', 'teacher_limits', { teacherId: id, maxClasses, maxStudents });
-        return send(res, 200, { maxClasses, maxStudents });
+        const out = {};
+        if ('email' in body) {
+          const email = body.email ? cleanEmail(body.email) : null;
+          if (body.email && !email) throw new HttpError(400, "that email doesn't look right");
+          const ok = await store.setTeacherEmail(id, email);
+          if (ok === 'taken') throw new HttpError(409, 'another teacher already has that email');
+          if (!ok) throw new HttpError(404, 'teacher not found');
+          await store.addAudit('owner', 'teacher_email', { teacherId: id, set: Boolean(email) });
+          out.email = email;
+        }
+        if ('maxClasses' in body || 'maxStudents' in body || !('email' in body)) {
+          const maxClasses = cleanLimit(body.maxClasses ?? null, 'Classes');
+          const maxStudents = cleanLimit(body.maxStudents ?? null, 'Students');
+          if (!(await store.setTeacherLimits(id, { maxClasses, maxStudents }))) throw new HttpError(404, 'teacher not found');
+          await store.addAudit('owner', 'teacher_limits', { teacherId: id, maxClasses, maxStudents });
+          Object.assign(out, { maxClasses, maxStudents });
+        }
+        return send(res, 200, out);
       }
       if (method === 'DELETE' && !sub) {
         if (!(await store.deleteTeacher(id))) throw new HttpError(404, 'teacher not found');
         await store.addAudit('owner', 'remove_teacher', { teacherId: id });
         return send(res, 200, { removed: true });
+      }
+      throw new HttpError(404, 'not found');
+    }
+
+    // ----- teacher requests (owner only): the queue of sign-ups that wait for a person -----
+    if (path === '/api/admin/teacher-requests' || path.startsWith('/api/admin/teacher-requests/')) {
+      if (limited('admin:' + clientIp(req), 30)) throw new HttpError(429, 'too many attempts, wait a minute');
+      requireOwner(await requireTeacher(req));
+      if (method === 'GET' && path === '/api/admin/teacher-requests') {
+        const requests = (await store.listTeacherRequests(200)).filter((r) => r.kind === 'signup').map(requestOut);
+        return send(res, 200, { requests, email: { on: Boolean(sendMail), autoApprove: mail.autoApprove, signupOpen: mail.signupOpen } });
+      }
+      const m = /^\/api\/admin\/teacher-requests\/([0-9a-f-]{36})\/(approve|deny)$/.exec(path);
+      if (method !== 'POST' || !m) throw new HttpError(404, 'not found');
+      return withLock('treq:' + m[1], async () => {
+        const r = await store.getTeacherRequest(m[1]);
+        if (!r || r.kind !== 'signup') throw new HttpError(404, 'request not found');
+        if (r.status !== 'unconfirmed' && r.status !== 'review') throw new HttpError(409, 'that request was already handled');
+        const at = iso(clock());
+        if (m[2] === 'approve') {
+          const teacher = await giveKey(r, 'owner');
+          const saved = await store.updateTeacherRequest(r.id, { status: 'approved', teacherId: teacher.id, tokenHash: null, decidedAt: at });
+          return send(res, 200, { request: requestOut(saved) });
+        }
+        const body = await readJson(req);
+        const note = cleanText(body.note, 600);
+        const saved = await store.updateTeacherRequest(r.id, { status: 'denied', tokenHash: null, decidedAt: at });
+        await store.addAudit('owner', 'deny_teacher_request', {});
+        // only an address the person confirmed gets a reply, so the form can't be used to send mail to strangers
+        let emailed = false;
+        if (r.status === 'review' && sendMail) emailed = await deliver(r.email, emails.denied(mail, { name: r.name, note })).then(() => true, () => false);
+        return send(res, 200, { request: requestOut(saved), emailed });
+      });
+    }
+
+    // ----- update emails to teachers (owner only) -----
+    if (path === '/api/admin/emails' || path.startsWith('/api/admin/emails/')) {
+      if (limited('admin:' + clientIp(req), 30)) throw new HttpError(429, 'too many attempts, wait a minute');
+      requireOwner(await requireTeacher(req));
+      if (method === 'GET' && path === '/api/admin/emails') return send(res, 200, await emailStatus());
+      if (method !== 'POST') throw new HttpError(405, 'method not allowed');
+      const body = await readJson(req, 64_000);
+      const draft = updateDraft(body);
+      if (path === '/api/admin/emails/preview') {
+        const sample = emails.update(mail, { ...draft, name: 'Ms. Rivera', unsubscribeUrl: `${mail.publicUrl}/teachers/#unsub=...` });
+        return send(res, 200, { subject: sample.subject, text: sample.text, from: mail.from });
+      }
+      if (path === '/api/admin/emails/test') {
+        if (!mail.ownerEmail) throw new HttpError(400, 'add OWNER_EMAIL to .env so test emails have somewhere to go');
+        await deliver(mail.ownerEmail, emails.update(mail, { ...draft, subject: `[Test] ${draft.subject}`, name: 'Ms. Rivera', unsubscribeUrl: unsubUrl('00000000-0000-0000-0000-000000000000') }));
+        return send(res, 200, { sentTo: mail.ownerEmail });
+      }
+      if (path === '/api/admin/emails/send') {
+        if (!sendMail) throw new HttpError(503, "email isn't set up on the server yet, so nothing can be sent");
+        if (!mail.businessAddress) throw new HttpError(400, 'add BUSINESS_ADDRESS to .env first. The law (CAN-SPAM) needs a postal address in every update email');
+        if (!unsubSecret) throw new HttpError(503, 'unsubscribe links need ADMIN_TOKEN or EMAIL_LINK_SECRET');
+        if (bulk.running) throw new HttpError(409, 'an update is still sending. Wait for it to finish');
+        const recipients = await store.listMailableTeachers();
+        if (!recipients.length) throw new HttpError(400, 'no teachers with an email are signed up for updates yet');
+        // the console says how many will get it; if that changed meanwhile, the owner looks again
+        if (body.expect !== recipients.length) throw new HttpError(409, `the number of teachers changed to ${recipients.length}. Check and send again`);
+        bulk.running = true;
+        sendToAll(draft, recipients).catch((err) => {
+          bulk.running = false;
+          console.error('update send failed:', err.message);
+        });
+        return send(res, 202, { recipients: recipients.length });
       }
       throw new HttpError(404, 'not found');
     }

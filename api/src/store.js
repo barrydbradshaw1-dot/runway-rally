@@ -11,7 +11,8 @@ export class MemoryStore {
     this.events = [];
     this.classes = new Map();
     this.keys = new Map(); // `${kind}:${hash}` -> studentId (recovery codes, family progress links)
-    this.teachers = new Map(); // id -> { id, name, keyHash, createdAt }
+    this.teachers = new Map(); // id -> { id, name, keyHash, email, updatesOff, createdAt }
+    this.teacherRequests = new Map(); // id -> sign-up or new-key request (see teacher-signup.js)
     this.audit = [];
     this.updatedAt = new Map(); // studentId -> ms of the last save (for the inactivity rule)
     this.taskAt = new Map(); // taskId -> ms the task was created
@@ -100,7 +101,58 @@ export class MemoryStore {
     return t ? this.#teacherOut(t) : null;
   }
   #teacherOut(t) {
-    return { id: t.id, name: t.name, maxClasses: t.maxClasses ?? null, maxStudents: t.maxStudents ?? null };
+    return { id: t.id, name: t.name, email: t.email ?? null, updatesOff: t.updatesOff === true, maxClasses: t.maxClasses ?? null, maxStudents: t.maxStudents ?? null };
+  }
+  async getTeacherByEmail(emailKey) {
+    for (const t of this.teachers.values()) if (t.email && t.email.toLowerCase() === emailKey) return this.#teacherOut(t);
+    return null;
+  }
+  // false: no such teacher; 'taken': another teacher has that email
+  async setTeacherEmail(id, email) {
+    const t = this.teachers.get(id);
+    if (!t) return false;
+    if (email && [...this.teachers.values()].some((o) => o.id !== id && o.email?.toLowerCase() === email.toLowerCase())) return 'taken';
+    t.email = email || null;
+    return true;
+  }
+  async setTeacherUpdates(id, on) {
+    const t = this.teachers.get(id);
+    if (!t) return false;
+    t.updatesOff = !on;
+    return true;
+  }
+  async listMailableTeachers() {
+    return [...this.teachers.values()].filter((t) => t.email && !t.updatesOff).map((t) => ({ id: t.id, name: t.name, email: t.email }));
+  }
+
+  // ----- teacher sign-up requests -----
+  async createTeacherRequest(r) {
+    this.teacherRequests.set(r.id, structuredClone(r));
+  }
+  async getTeacherRequest(id) {
+    const r = this.teacherRequests.get(id);
+    return r ? structuredClone(r) : null;
+  }
+  async getTeacherRequestByToken(tokenHash) {
+    for (const r of this.teacherRequests.values()) if (r.tokenHash && r.tokenHash === tokenHash) return structuredClone(r);
+    return null;
+  }
+  async updateTeacherRequest(id, patch) {
+    const r = this.teacherRequests.get(id);
+    if (!r) return null;
+    Object.assign(r, structuredClone(patch));
+    return structuredClone(r);
+  }
+  async listTeacherRequests(limit = 100) {
+    return [...this.teacherRequests.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit).map((r) => structuredClone(r));
+  }
+  async countTeacherRequests(emailKey, since) {
+    return [...this.teacherRequests.values()].filter((r) => r.email.toLowerCase() === emailKey && r.createdAt >= since).length;
+  }
+  async deleteTeacherRequestsBefore(before) {
+    let n = 0;
+    for (const [id, r] of this.teacherRequests) if (Date.parse(r.createdAt) < before.getTime()) this.teacherRequests.delete(id), n++;
+    return n;
   }
   async listTeachers() {
     return [...this.teachers.values()].map((t) => {
@@ -206,6 +258,8 @@ export class MemoryStore {
   }
   async close() {}
 }
+
+const TEACHER_COLS = 'id, name, email, updates_off AS "updatesOff", max_classes AS "maxClasses", max_students AS "maxStudents"';
 
 export class PgStore {
   constructor(connectionString) {
@@ -324,20 +378,80 @@ export class PgStore {
   }
 
   // ----- teachers and classes -----
-  async createTeacher({ id, name, keyHash }) {
-    await this.pool.query('INSERT INTO teachers (id, name, key_hash) VALUES ($1,$2,$3)', [id, name, keyHash]);
+  async createTeacher({ id, name, keyHash, email = null }) {
+    await this.pool.query('INSERT INTO teachers (id, name, key_hash, email) VALUES ($1,$2,$3,$4)', [id, name, keyHash, email]);
+  }
+  async getTeacherByEmail(emailKey) {
+    const r = await this.pool.query(`SELECT ${TEACHER_COLS} FROM teachers WHERE lower(email) = $1`, [emailKey]);
+    return r.rows[0] ?? null;
+  }
+  async setTeacherEmail(id, email) {
+    try {
+      const r = await this.pool.query('UPDATE teachers SET email = $2 WHERE id = $1', [id, email || null]);
+      return r.rowCount > 0;
+    } catch (err) {
+      if (err.code === '23505') return 'taken';
+      throw err;
+    }
+  }
+  async setTeacherUpdates(id, on) {
+    const r = await this.pool.query('UPDATE teachers SET updates_off = $2 WHERE id = $1', [id, !on]);
+    return r.rowCount > 0;
+  }
+  async listMailableTeachers() {
+    const r = await this.pool.query('SELECT id, name, email FROM teachers WHERE email IS NOT NULL AND NOT updates_off ORDER BY created_at');
+    return r.rows;
+  }
+
+  // ----- teacher sign-up requests -----
+  async createTeacherRequest(r) {
+    await this.pool.query('INSERT INTO teacher_requests (id, email_key, token_hash, created_at, data) VALUES ($1,$2,$3,$4,$5)', [
+      r.id,
+      r.email.toLowerCase(),
+      r.tokenHash || null,
+      r.createdAt,
+      r,
+    ]);
+  }
+  async getTeacherRequest(id) {
+    const r = await this.pool.query('SELECT data FROM teacher_requests WHERE id = $1', [id]);
+    return r.rows[0]?.data ?? null;
+  }
+  async getTeacherRequestByToken(tokenHash) {
+    const r = await this.pool.query('SELECT data FROM teacher_requests WHERE token_hash = $1', [tokenHash]);
+    return r.rows[0]?.data ?? null;
+  }
+  async updateTeacherRequest(id, patch) {
+    const r = await this.pool.query(
+      `UPDATE teacher_requests SET data = data || $2,
+         token_hash = CASE WHEN $2::jsonb ? 'tokenHash' THEN $2::jsonb->>'tokenHash' ELSE token_hash END
+       WHERE id = $1 RETURNING data`,
+      [id, patch],
+    );
+    return r.rows[0]?.data ?? null;
+  }
+  async listTeacherRequests(limit = 100) {
+    const r = await this.pool.query('SELECT data FROM teacher_requests ORDER BY created_at DESC LIMIT $1', [limit]);
+    return r.rows.map((x) => x.data);
+  }
+  async countTeacherRequests(emailKey, since) {
+    const r = await this.pool.query('SELECT count(*)::int AS n FROM teacher_requests WHERE email_key = $1 AND created_at >= $2', [emailKey, since]);
+    return r.rows[0].n;
+  }
+  async deleteTeacherRequestsBefore(before) {
+    return (await this.pool.query('DELETE FROM teacher_requests WHERE created_at < $1', [before])).rowCount;
   }
   async getTeacherByKeyHash(keyHash) {
-    const r = await this.pool.query('SELECT id, name, max_classes AS "maxClasses", max_students AS "maxStudents" FROM teachers WHERE key_hash = $1', [keyHash]);
+    const r = await this.pool.query(`SELECT ${TEACHER_COLS} FROM teachers WHERE key_hash = $1`, [keyHash]);
     return r.rows[0] ?? null;
   }
   async getTeacher(id) {
-    const r = await this.pool.query('SELECT id, name, max_classes AS "maxClasses", max_students AS "maxStudents" FROM teachers WHERE id = $1', [id]);
+    const r = await this.pool.query(`SELECT ${TEACHER_COLS} FROM teachers WHERE id = $1`, [id]);
     return r.rows[0] ?? null;
   }
   async listTeachers() {
     const r = await this.pool.query(
-      `SELECT t.id, t.name, t.max_classes AS "maxClasses", t.max_students AS "maxStudents", t.created_at AS "createdAt",
+      `SELECT t.id, t.name, t.email, t.updates_off AS "updatesOff", t.max_classes AS "maxClasses", t.max_students AS "maxStudents", t.created_at AS "createdAt",
               (SELECT count(*)::int FROM classes c WHERE c.data->>'teacherId' = t.id::text) AS classes,
               (SELECT count(*)::int FROM students s JOIN classes c ON c.code = s.class_code WHERE c.data->>'teacherId' = t.id::text) AS students
        FROM teachers t ORDER BY t.created_at`,
