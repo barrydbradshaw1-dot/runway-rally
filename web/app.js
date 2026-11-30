@@ -1,8 +1,9 @@
 // Runway Rally web client. No build step, no framework, and no innerHTML (text is always set safely).
 import { drawAvatar } from './avatar.js';
-import { CHOICES, DETAILS, DEFAULT_LOOK, STYLES, HAIR_STYLES, cleanLook, pick } from './look.js';
+import { CHOICES, DETAILS, DEFAULT_LOOK, BUILD_START_LOOK, STYLES, HAIR_STYLES, cleanLook, pick } from './look.js';
 import { SLOTS, SKILL_ITEMS, REWARD_ITEMS, itemById, colorHex, colorName } from './items.js';
 import { createSounds, soundOn, SOUND_KEY } from './sound.js';
+import { WORLDS, DEFAULT_WORLD, cleanWorld, worldById, word, tile as worldTile, slotName, gearName } from './worlds.js';
 const app = document.getElementById('app');
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -227,6 +228,8 @@ function signOut() {
   // on a shared device the next student starts fresh: English view, sound on
   store.del('rr_es');
   store.del(SOUND_KEY);
+  store.del(WORLD_KEY);
+  document.documentElement.dataset.world = DEFAULT_WORLD;
   const viaLti = state.student?.viaLti;
   const viaGoogle = state.student?.viaGoogle;
   Object.assign(state, { token: null, student: null, task: null, steps: [], stepsEs: [], hintLevel: 0, input: '' });
@@ -239,7 +242,69 @@ function signOut() {
 // ---------- avatar: the student's chosen look, with earned items layered on top ----------
 const ownedIds = () => state.student.unlocks.map((i) => i.id);
 function avatar() {
-  return drawAvatar(state.student.look, ownedIds());
+  return drawAvatar(lookIn(curWorld()), ownedIds(), { world: curWorld() });
+}
+// Until a student designs their own look, a new builder starts with a work-ready look.
+function lookIn(world, student = state.student) {
+  if (world === 'build' && !student.lookSet) return { ...BUILD_START_LOOK, wear: cleanLook(student.look).wear };
+  return student.look;
+}
+
+// ---------- worlds: Fashion Studio or Build Crew ----------
+// A world is only a look: the same math, the same pieces, other words, colours and art. The student
+// picks one (or follows the world the teacher set for the class). Nothing about who they are is asked.
+const WORLD_KEY = 'rr_world'; // this device's last world, so the sign-in screen matches
+const curWorld = () => cleanWorld(state.student?.world) || cleanWorld(store.get(WORLD_KEY)) || DEFAULT_WORLD;
+const W = (key) => word(curWorld(), key);
+function applyWorld(world = curWorld()) {
+  document.documentElement.dataset.world = world;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', worldById(world).themeColor);
+  if (state.student) store.set(WORLD_KEY, world);
+}
+// A piece's name in the current world (Build Crew calls the same piece by its gear name).
+function pieceName(it) {
+  if (!it) return '';
+  const full = itemById(it.id);
+  return gearName(curWorld(), it.id, it.name, full?.color ? colorName(full.color) : null);
+}
+const currencyPill = () => h('div', { class: 'pill thread', title: W('currency'), text: `${W('currencyIcon')} ${state.student.thread}` });
+const plusCurrency = (n, es = useEs()) => (es ? `+${n} ${word(curWorld(), 'currency', true)}` : `+${n} ${W('currency')}`);
+
+// Pick a world. Both are shown with the student's own avatar, so the choice is about the look.
+function worldScreen() {
+  const owned = ownedIds();
+  const msg = h('p', { class: 'error', role: 'alert' });
+  const choose = async (id) => {
+    if (state.busy) return;
+    state.busy = true;
+    try {
+      const r = await api('/api/world', { method: 'POST', body: { world: id } });
+      state.student = r.student;
+      applyWorld();
+      homeScreen();
+    } catch (e) {
+      msg.textContent = e.message;
+    } finally {
+      state.busy = false;
+    }
+  };
+  const cards = WORLDS.map((w) => {
+    const on = curWorld() === w.id;
+    return h(
+      'div',
+      { class: `card stack center world-card world-${w.id}${on ? ' on' : ''}` },
+      h('div', { class: 'avatar-wrap' }, drawAvatar(lookIn(w.id), owned, { world: w.id, label: `Your ${word(w.id, 'maker')} in ${w.name}` })),
+      h('h3', { text: `${w.icon} ${w.name}` }),
+      h('p', { class: 'muted', text: w.blurb }),
+      h('button', { class: on ? 'ghost' : 'primary', text: on ? (state.student.worldPicked ? 'Playing now' : `Keep ${w.name}`) : `Play ${w.name}`, disabled: on && state.student.worldPicked, onclick: () => choose(w.id) }),
+    );
+  });
+  show(
+    h('div', { class: 'topbar' }, h('button', { class: 'ghost', text: '← Back', onclick: homeScreen }), h('h2', { text: 'Pick your world' }), h('span')),
+    h('p', { class: 'muted center', text: 'Same math, same rewards. Pick the look you like. You can switch anytime and keep everything you earned.' }),
+    h('div', { class: 'worlds' }, cards),
+    msg,
+  );
 }
 
 // ---------- screens ----------
@@ -247,7 +312,8 @@ function loginScreen(msg = '') {
   const code = h('input', { type: 'text', id: 'code', autocomplete: 'off', autocapitalize: 'characters', maxlength: 20, placeholder: 'Example: MATH-7A' });
   const nick = h('input', { type: 'text', id: 'nick', autocomplete: 'off', maxlength: 20, placeholder: 'Pick a fun nickname' });
   const err = h('p', { class: 'error', role: 'alert', text: msg });
-  const go = h('button', { class: 'primary', type: 'submit', text: 'Start designing' });
+  const go = h('button', { class: 'primary', type: 'submit', text: W('start') });
+  applyWorld();
   const form = h(
     'form',
     {
@@ -285,7 +351,7 @@ function loginScreen(msg = '') {
       .catch(() => {});
   }
   show(
-    h('div', { class: 'center stack' }, h('h1', { text: 'Runway Rally' }), h('p', { class: 'muted', text: 'Design fashion. Earn it with math.' })),
+    h('div', { class: 'center stack' }, h('h1', { text: 'Runway Rally' }), h('p', { class: 'muted', text: W('tagline') })),
     h('div', { class: 'card' }, form),
     google,
     h('button', { class: 'ghost', text: 'Played before? Use your sign-in code', onclick: () => recoverScreen() }),
@@ -360,6 +426,7 @@ function recoveryCodeScreen(codeText, { first = false, thenSignOut = false } = {
 async function loadState() {
   const r = await api('/api/state');
   state.student = r.student;
+  applyWorld();
   state.catalog = r.catalog;
   state.assignments = r.assignments || []; // homework practice the teacher has turned on for the class
   state.allow = r.allow || { familyLinks: true, selfDelete: true }; // the school can turn these off
@@ -425,14 +492,35 @@ async function homeScreen() {
       'div',
       { class: 'topbar' },
       h('div', { class: 'row' }, h('div', { class: 'pill', text: st.nickname }), st.viaLti ? null : h('button', { class: 'ghost small notyou', text: 'Not you?', onclick: signOut })),
-      h('div', { class: 'row' }, st.streak > 0 ? h('div', { class: 'pill streak', title: 'Days in a row', text: `🔥 ${st.streak}` }) : null, h('div', { class: 'pill thread', text: `🧵 ${st.thread}` })),
+      h('div', { class: 'row' }, st.streak > 0 ? h('div', { class: 'pill streak', title: 'Days in a row', text: `🔥 ${st.streak}` }) : null, currencyPill()),
     ),
     checkCard,
-    !checkCard && !st.lookSet
+    !checkCard && !st.worldPicked
       ? h(
           'div',
           { class: 'card stack callout' },
-          h('h3', { text: 'Make your designer yours' }),
+          h('h3', { text: 'Pick your world' }),
+          h('p', { text: `You're playing ${worldById(curWorld()).name}. ${WORLDS.map((w) => w.name).join(' or ')}: same math, same rewards. Switch anytime.` }),
+          h(
+            'div',
+            { class: 'row' },
+            h('button', { class: 'primary grow', text: 'See both worlds', onclick: () => worldScreen() }),
+            h('button', {
+              class: 'ghost',
+              text: `Keep ${worldById(curWorld()).name}`,
+              onclick: async () => {
+                await api('/api/world', { method: 'POST', body: { world: curWorld() } }).catch(() => {});
+                homeScreen();
+              },
+            }),
+          ),
+        )
+      : null,
+    !checkCard && st.worldPicked && !st.lookSet
+      ? h(
+          'div',
+          { class: 'card stack callout' },
+          h('h3', { text: `Make your ${W('maker')} yours` }),
           h('p', { text: 'Pick a skin tone, face, eyes, hair and style. Change it anytime.' }),
           h('button', { class: 'primary', text: 'Design my look', onclick: () => lookScreen() }),
         )
@@ -440,7 +528,7 @@ async function homeScreen() {
     goalCard(st.today),
     h('div', { class: 'card avatar-wrap pop' }, avatar()),
     st.commission
-      ? h('button', { class: 'primary', onclick: () => start(null), text: st.commission.fromTeacher ? `Continue ${st.commission.fromTeacher} (${st.commission.done}/${st.commission.total})` : `Continue commission (${st.commission.done}/${st.commission.total})` })
+      ? h('button', { class: 'primary', onclick: () => start(null), text: st.commission.fromTeacher ? `Continue ${st.commission.fromTeacher} (${st.commission.done}/${st.commission.total})` : `Continue ${W('job')} (${st.commission.done}/${st.commission.total})` })
       : null,
     // the teacher's own assignments, turned into commissions (same scoring and rewards)
     state.assignments.length
@@ -448,21 +536,20 @@ async function homeScreen() {
           'div',
           { class: 'card stack callout' },
           h('h3', { text: 'From your teacher' }),
-          h('p', { class: 'muted', text: 'Practice the problems your teacher picked. They count like any commission.' }),
+          h('p', { class: 'muted', text: `Practice the problems your teacher picked. They count like any ${W('job')}.` }),
           state.assignments.map((a) => h('button', { onclick: () => start(null, a.id), text: `📝 ${a.title} (${a.count} ${a.count === 1 ? 'problem' : 'problems'})` })),
         )
       : null,
-    h('h2', { text: 'Start a commission' }),
-    st.reviewsDue > 0 ? h('p', { class: 'muted', text: `${st.reviewsDue === 1 ? 'One skill is' : `${st.reviewsDue} skills are`} ready for a quick review. They will show up in your next commission.` }) : null,
+    h('h2', { text: `Start a ${W('job')}` }),
+    st.reviewsDue > 0 ? h('p', { class: 'muted', text: `${st.reviewsDue === 1 ? 'One skill is' : `${st.reviewsDue} skills are`} ready for a quick review. They will show up in your next ${W('job')}.` }) : null,
     h(
       'div',
       { class: 'hub' },
-      tile('💎', 'Jewelry Bench', () => start('jewelry')),
-      tile('✂️', 'Pattern Table', () => start('fabric')),
-      tile('✨', 'Runway', () => start('runway')),
+      ...['jewelry', 'fabric', 'runway'].map((area) => tile(...worldTile(curWorld(), area), () => start(area))),
       tile('🎲', 'Surprise me', () => start(null)),
-      tile('👗', 'Wardrobe', () => open('wardrobe', () => wardrobeScreen())),
+      tile(...worldTile(curWorld(), 'locker'), () => open('wardrobe', () => wardrobeScreen())),
       tile('🪞', 'My look', () => lookScreen()),
+      tile(worldById(curWorld()).icon, 'Switch world', () => worldScreen()),
     ),
     h('div', { class: 'card stack' }, h('h3', { text: 'Your skills' }), skillBars(st)),
     grownUps(st),
@@ -585,7 +672,7 @@ function deleteScreen() {
           store.del('rr_token');
           Object.assign(state, { token: null, student: null, task: null, steps: [], stepsEs: [], hintLevel: 0, input: '' });
           show(
-            h('div', { class: 'card stack center' }, h('h2', { text: 'Your data is deleted' }), h('p', { text: 'Your designs, wardrobe and practice history are gone from Runway Rally.' })),
+            h('div', { class: 'card stack center' }, h('h2', { text: 'Your data is deleted' }), h('p', { text: 'Your avatar, everything you earned and your practice history are gone from Runway Rally.' })),
             h('button', { class: 'primary', text: 'OK', onclick: loginScreen }),
           );
         } catch (err) {
@@ -605,7 +692,7 @@ function deleteScreen() {
     h(
       'div',
       { class: 'card stack' },
-      h('p', { text: 'This deletes your designs, wardrobe, skills and practice history for good. Your teacher will no longer see your progress. It cannot be undone.' }),
+      h('p', { text: 'This deletes your avatar, everything you earned, your skills and your practice history for good. Your teacher will no longer see your progress. It cannot be undone.' }),
       form,
     ),
   );
@@ -794,7 +881,7 @@ function taskScreen() {
       : null;
 
   const nodes = [
-    h('div', { class: 'topbar' }, h('button', { class: 'ghost', text: L('← Pause', '← Pausa'), onclick: () => homeScreen() }), h('div', { class: 'row' }, soundToggle(), h('div', { class: 'pill thread', text: `🧵 ${state.student.thread}` }))),
+    h('div', { class: 'topbar' }, h('button', { class: 'ghost', text: L('← Pause', '← Pausa'), onclick: () => homeScreen() }), h('div', { class: 'row' }, soundToggle(), currencyPill())),
     dots,
     storyNode(),
     h(
@@ -896,7 +983,7 @@ function placementDoneScreen(summary) {
     h('div', { class: 'center stack pop' }, h('h2', { text: 'Skills check done!' }), h('p', { class: 'muted', text: 'Practice now starts right where it helps most.' })),
     summary.strong.length ? h('div', { class: 'card stack' }, h('h3', { text: 'Already strong' }), list(summary.strong)) : null,
     summary.startingWith.length ? h('div', { class: 'card stack' }, h('h3', { text: 'Starting with' }), list(summary.startingWith)) : null,
-    h('button', { class: 'primary', text: 'Go to the studio', onclick: homeScreen }),
+    h('button', { class: 'primary', text: `Go to the ${W('place')}`, onclick: homeScreen }),
   );
 }
 
@@ -928,7 +1015,7 @@ function celebrate(kind, anchor) {
       layer.append(spark);
     }
   } else {
-    const shapes = ['★', '✦', '♥', '✿', '✧'];
+    const shapes = curWorld() === 'build' ? ['★', '✦', '⚙', '▲', '◆'] : ['★', '✦', '♥', '✿', '✧'];
     for (let i = 0; i < 36; i++) {
       const bit = h('span', { class: 'confetti', text: shapes[i % shapes.length] });
       bit.style.left = `${rnd(0, 100)}vw`;
@@ -957,19 +1044,19 @@ function resultScreen(r) {
       h('p', { text: es?.feedback || r.feedback }),
       r.correct ? null : h('p', { text: es ? `La respuesta es ${r.revealedAnswer}. Así se resuelve:` : `The answer is ${r.revealedAnswer}. Here is how:` }),
       r.correct || !steps ? null : h('ol', { class: 'steps' }, steps.map((step) => h('li', { text: step }))),
-      h('p', { class: 'reward', text: es ? `+${r.thread} de hilo` : `+${r.thread} Thread` }),
+      h('p', { class: 'reward', text: plusCurrency(r.thread, Boolean(es)) }),
     );
   const kids = [esToggle(() => resultScreen(r)), card];
   if (r.likeItNext && !r.commissionComplete) kids.push(h('p', { class: 'muted center', text: L('Next: one like it, so you can use these steps yourself.', 'Ahora: uno parecido, para que uses estos pasos tú solo.') }));
-  if (r.goalMet) kids.push(h('div', { class: 'unlock goal-banner pop', text: L(`🎯 Daily goal met! ${r.goalMet.goal} problems today. +${r.goalMet.bonus} Thread`, `🎯 ¡Meta diaria cumplida! ${r.goalMet.goal} problemas hoy. +${r.goalMet.bonus} de hilo`) }));
+  if (r.goalMet) kids.push(h('div', { class: 'unlock goal-banner pop', text: L(`🎯 Daily goal met! ${r.goalMet.goal} problems today. ${plusCurrency(r.goalMet.bonus, false)}`, `🎯 ¡Meta diaria cumplida! ${r.goalMet.goal} problemas hoy. ${plusCurrency(r.goalMet.bonus, true)}`) }));
   else if (r.today && !r.today.met) kids.push(h('p', { class: 'muted small center', text: L(`Today's goal: ${r.today.answered} of ${r.today.goal} problems`, `Meta de hoy: ${r.today.answered} de ${r.today.goal} problemas`) }));
-  for (const u of r.unlocked) kids.push(h('div', { class: 'unlock unlock-item pop', text: L(`New item unlocked: ${u.name}`, `Nueva pieza desbloqueada: ${u.name}`) }));
+  for (const u of r.unlocked) kids.push(h('div', { class: 'unlock unlock-item pop', text: L(`New item unlocked: ${pieceName(u)}`, `Nueva pieza desbloqueada: ${pieceName(u)}`) }));
   for (const k of r.newlyUnlockedSkills || []) kids.push(h('div', { class: 'unlock pop', text: L(`New skill opened: ${names[k]}`, `Nueva habilidad: ${names[k]}`) }));
-  const nodes = [h('div', { class: 'topbar' }, h('div', { class: 'pill', text: state.student.nickname }), h('div', { class: 'row' }, soundToggle(), h('div', { class: 'pill thread', text: `🧵 ${state.student.thread}` }))), ...kids];
+  const nodes = [h('div', { class: 'topbar' }, h('div', { class: 'pill', text: state.student.nickname }), h('div', { class: 'row' }, soundToggle(), currencyPill())), ...kids];
   if (r.unlocked.length) nodes.push(h('div', { class: 'card avatar-wrap' }, avatar()));
   const next = h('button', {
     class: 'primary',
-    text: r.commissionComplete ? (r.reward ? L('See your new piece', 'Ver tu pieza nueva') : L('See how you did', 'Ver cómo te fue')) : L('Next', 'Siguiente'),
+    text: r.commissionComplete ? (r.reward ? L(`See your new ${W('piece')}`, curWorld() === 'build' ? 'Ver tu equipo nuevo' : 'Ver tu pieza nueva') : L('See how you did', 'Ver cómo te fue')) : L('Next', 'Siguiente'),
     onclick: () => {
       state.busy = false;
       setSteps(null);
@@ -997,18 +1084,22 @@ function resultScreen(r) {
 function rewardScreen(r) {
   const after = () => (r.sessionDone ? wrapScreen(r.sessionDone) : homeScreen());
   const score = r.score ? h('p', { class: 'muted', text: `${r.score.correct} of ${r.score.total} right` }) : null;
-  const done = h('button', { class: 'primary', text: r.sessionDone ? 'Next' : 'Back to studio', onclick: after });
-  const header = h('div', { class: 'center stack' }, h('h2', { text: r.reward ? 'Commission complete!' : 'Commission complete' }), score, r.bonusThread ? h('p', { class: 'reward', text: `Bonus: +${r.bonusThread} Thread for great work` }) : null);
+  const done = h('button', { class: 'primary', text: r.sessionDone ? 'Next' : `Back to the ${W('place')}`, onclick: after });
+  const header = h('div', { class: 'center stack' }, h('h2', { text: r.reward ? `${W('Job')} complete!` : `${W('Job')} complete` }), score, r.bonusThread ? h('p', { class: 'reward', text: `Bonus: ${plusCurrency(r.bonusThread, false)} for great work` }) : null);
   if (!r.reward) {
     const body = r.allCollected
-      ? [h('p', { class: 'reward', text: `+${r.allCollected} Thread` }), h('p', { text: 'You have every piece in every colour. Amazing work!' })]
-      : [h('p', { class: 'reward', text: `+${r.effortThread} Thread for sticking with it` }), h('p', { text: r.rewardHint })];
+      ? [h('p', { class: 'reward', text: plusCurrency(r.allCollected, false) }), h('p', { text: `You have every ${W('piece')} in every colour. Amazing work!` })]
+      : [h('p', { class: 'reward', text: `${plusCurrency(r.effortThread, false)} for sticking with it` }), h('p', { text: r.rewardHint })];
     show(header, h('div', { class: 'card stack center pop' }, body), r.repaired ? h('p', { class: 'muted center', text: 'You worked on a building-block skill. That makes the next one easier.' }) : null, done);
     done.focus();
     return;
   }
   const { item, replaced } = r.reward;
-  const where = SLOTS.find((x) => x.id === item.slot)?.name.toLowerCase() || 'wardrobe';
+  const slot = SLOTS.find((x) => x.id === item.slot);
+  const where = slotName(curWorld(), item.slot, slot?.name || '').toLowerCase() || W('lockerLower');
+  const locker = W('lockerLower');
+  const itemName = pieceName(item);
+  const replacedName = pieceName(replaced);
   let wearing = true;
   const pic = h('div', { class: 'card avatar-wrap' }, avatar());
   const note = h('p', { class: 'muted small center', 'aria-live': 'polite' });
@@ -1017,11 +1108,11 @@ function rewardScreen(r) {
     toggle.textContent = wearing ? 'Take it off' : 'Put it on';
     note.textContent = wearing
       ? replaced
-        ? `It took the place of your ${replaced.name}, which is still in your wardrobe.`
-        : `It's on your designer now. Find it anytime in your wardrobe under ${where}.`
+        ? `It took the place of your ${replacedName}, which is still in your ${locker}.`
+        : `It's on your ${W('maker')} now. Find it anytime in your ${locker} under ${where}.`
       : replaced
-        ? `Your ${replaced.name} is back on. ${item.name} is in your wardrobe.`
-        : `${item.name} is in your wardrobe.`;
+        ? `Your ${replacedName} is back on. ${itemName} is in your ${locker}.`
+        : `${itemName} is in your ${locker}.`;
   };
   toggle.addEventListener('click', async () => {
     if (state.busy) return;
@@ -1044,7 +1135,7 @@ function rewardScreen(r) {
   label();
   show(
     header,
-    h('div', { class: 'card stack center pop new-piece' }, h('span', { class: 'badge', text: 'New piece' }), h('h3', { text: item.name })),
+    h('div', { class: 'card stack center pop new-piece' }, h('span', { class: 'badge', text: curWorld() === 'build' ? 'New gear' : 'New piece' }), h('h3', { text: itemName })),
     pic,
     note,
     h('div', { class: 'row' }, toggle, done),
@@ -1077,7 +1168,7 @@ function wrapScreen(d) {
       h('p', { text: `Today: ${d.answered} problems, ${d.correct} right, about ${Math.max(1, d.minutes)} minutes.` }),
       h('p', { class: 'muted', text: 'Your brain keeps building these skills after you stop. A little every day beats a lot at once. See you tomorrow!' }),
     ),
-    h('button', { class: 'primary', text: 'Back to studio', onclick: homeScreen }),
+    h('button', { class: 'primary', text: `Back to the ${W('place')}`, onclick: homeScreen }),
   );
 }
 
@@ -1096,14 +1187,15 @@ const LOOK_TABS = [
 ];
 
 function lookScreen({ tab = 'skin' } = {}) {
-  const draft = cleanLook(state.student.look);
+  const world = curWorld();
+  const draft = cleanLook(lookIn(world));
   const owned = ownedIds();
   let active = tab;
   let dirty = false;
   const preview = h('div', { class: 'card avatar-wrap look-preview' });
   const panel = h('div', { class: 'look-panel stack', role: 'tabpanel', id: 'look-panel', tabindex: '-1' });
   const msg = h('p', { class: 'error', role: 'alert' });
-  const paint = () => preview.replaceChildren(drawAvatar(draft, owned));
+  const paint = () => preview.replaceChildren(drawAvatar(draft, owned, { world }));
 
   const swatchColor = (field, item) => {
     if (field === 'skin') return item.base;
@@ -1122,7 +1214,7 @@ function lookScreen({ tab = 'skin' } = {}) {
         pic = h('span', { class: `swatch${item.hex === 'gloss' ? ' gloss' : ''}`, 'aria-hidden': 'true' });
         pic.style.background = swatchColor(field, item);
       } else {
-        pic = drawAvatar({ ...draft, ...over, [field]: item.id }, owned, { view, hideHair: over.hideHair, label: '' });
+        pic = drawAvatar({ ...draft, ...over, [field]: item.id }, owned, { view, hideHair: over.hideHair, label: '', world });
       }
       const name = era ? `${item.name} (${item.era === 'traditional' ? 'traditional' : 'modern take'})` : item.name;
       return h(
@@ -1186,6 +1278,12 @@ function lookScreen({ tab = 'skin' } = {}) {
     },
     head: () => [group('headwear', 'Head covering', { view: 'head' }), group('headColor', 'Fabric color', { swatch: true })],
     style: () => {
+      // Build Crew wears work clothes, so only the shirt colour applies there. The style is kept for Fashion Studio.
+      if (world === 'build')
+        return [
+          group('styleColor', 'Work shirt color', { swatch: true }),
+          h('p', { class: 'muted small', text: 'On the job site your builder wears work clothes, a safety vest and a hard hat. Your outfit style waits for you in Fashion Studio.' }),
+        ];
       const families = [...new Set(STYLES.map((x) => x.family))];
       return [
         group('styleColor', 'Fabric color', { swatch: true }),
@@ -1272,7 +1370,7 @@ function lookScreen({ tab = 'skin' } = {}) {
     class: 'ghost',
     text: 'Start over',
     onclick: () => {
-      Object.assign(draft, cleanLook({ ...DEFAULT_LOOK, wear: draft.wear })); // keeps the pieces she has on
+      Object.assign(draft, cleanLook({ ...(world === 'build' ? BUILD_START_LOOK : DEFAULT_LOOK), wear: draft.wear })); // keeps the pieces she has on
       dirty = true;
       paint();
       render();
@@ -1281,7 +1379,7 @@ function lookScreen({ tab = 'skin' } = {}) {
 
   show(
     h('div', { class: 'topbar' }, h('button', { class: 'ghost', text: '← Back', onclick: leave }), h('h2', { text: 'My look' }), h('span')),
-    h('p', { class: 'muted center', text: 'Design your designer. Pick any features and styles you like.' }),
+    h('p', { class: 'muted center', text: world === 'build' ? 'Make your builder yours. Pick any features you like.' : 'Design your designer. Pick any features and styles you like.' }),
     preview,
     tabs,
     panel,
@@ -1306,7 +1404,8 @@ const SLOT_VIEW = { head: 'head', neck: 'body', scarf: 'body', top: 'body', dres
 // A piece earned in more than one colour gets a row of colour choices once it is on.
 function wardrobeScreen(focus) {
   const owned = ownedIds();
-  const look = cleanLook(state.student.look);
+  const world = curWorld();
+  const look = cleanLook(lookIn(world));
   const names = state.catalog.skills;
   const mine = owned.map(itemById).filter(Boolean);
   const msg = h('p', { class: 'error', role: 'alert' });
@@ -1335,7 +1434,7 @@ function wardrobeScreen(focus) {
       const input = h('input', { type: 'radio', name: field, value, class: 'sr-only' });
       input.checked = checked;
       input.addEventListener('change', () => input.checked && choose(slot.id, wearId, field, value));
-      const pic = drawAvatar({ ...look, wear: wearId ? [...without(slot.id), wearId] : without(slot.id) }, owned, { view, label: '' });
+      const pic = drawAvatar({ ...look, wear: wearId ? [...without(slot.id), wearId] : without(slot.id) }, owned, { view, label: '', world });
       return h('label', { class: `opt${checked ? ' on' : ''}` }, input, pic, h('span', { class: 'opt-name', text: name }), extra ? h('span', { class: 'era', text: extra }) : null);
     };
     const bases = [...new Set(pieces.map((it) => it.base))];
@@ -1344,7 +1443,7 @@ function wardrobeScreen(focus) {
       const versions = pieces.filter((it) => it.base === base);
       const on = current?.base === base;
       const shown = on ? current.id : base;
-      opts.push(option(base, itemById(base).name, shown, on, versions.length > 1 ? `${versions.length} colours` : null));
+      opts.push(option(base, pieceName(itemById(base)), shown, on, versions.length > 1 ? `${versions.length} colours` : null));
     }
     let colours = null;
     const versions = current ? pieces.filter((it) => it.base === current.base) : [];
@@ -1352,7 +1451,7 @@ function wardrobeScreen(focus) {
       const cfield = `wear-color-${slot.id}`;
       colours = h(
         'div',
-        { class: 'opts swatches', role: 'radiogroup', 'aria-label': `${itemById(current.base).name} colour` },
+        { class: 'opts swatches', role: 'radiogroup', 'aria-label': `${pieceName(itemById(current.base))} colour` },
         versions.map((v) => {
           const input = h('input', { type: 'radio', name: cfield, value: v.id, class: 'sr-only' });
           input.checked = v.id === current.id;
@@ -1364,19 +1463,19 @@ function wardrobeScreen(focus) {
         }),
       );
     }
-    return h('fieldset', { class: 'look-group' }, h('legend', { text: slot.name }), h('div', { class: 'opts thumbs' }, opts), colours);
+    return h('fieldset', { class: 'look-group' }, h('legend', { text: slotName(world, slot.id, slot.name) }), h('div', { class: 'opts thumbs' }, opts), colours);
   });
 
   const rewardCount = REWARD_ITEMS.filter((it) => owned.includes(it.id)).length;
   const colourCount = mine.filter((it) => it.kind === 'reward' && it.id !== it.base).length;
   const progress =
     rewardCount < REWARD_ITEMS.length
-      ? `You have ${rewardCount} of ${REWARD_ITEMS.length} pieces. Finish a commission with 3 or more right to earn the next one.`
-      : `You have all ${REWARD_ITEMS.length} pieces and ${colourCount} colour versions. Each good commission adds a new colour.`;
+      ? `You have ${rewardCount} of ${REWARD_ITEMS.length} ${world === 'build' ? 'gear pieces' : 'pieces'}. Finish a ${W('job')} with 3 or more right to earn the next one.`
+      : `You have all ${REWARD_ITEMS.length} ${world === 'build' ? 'gear pieces' : 'pieces'} and ${colourCount} colour versions. Each good ${W('job')} adds a new colour.`;
   const locked = SKILL_ITEMS.filter((i) => i.skill && !owned.includes(i.id));
 
   show(
-    h('div', { class: 'topbar' }, h('button', { class: 'ghost', text: '← Back', onclick: homeScreen }), h('h2', { text: 'Wardrobe' }), h('span')),
+    h('div', { class: 'topbar' }, h('button', { class: 'ghost', text: '← Back', onclick: homeScreen }), h('h2', { text: W('locker') }), h('span')),
     h('div', { class: 'card avatar-wrap look-preview' }, avatar()),
     h('button', { class: 'primary', text: '🪞 Change my look', onclick: () => lookScreen() }),
     h('p', { class: 'muted small', text: progress }),
@@ -1386,8 +1485,8 @@ function wardrobeScreen(focus) {
       ? h(
           'div',
           { class: 'card stack' },
-          h('h3', { text: 'Skill pieces' }),
-          h('div', { class: 'items' }, locked.map((i) => h('div', { class: 'item locked' }, h('strong', { text: i.name }), h('span', { class: 'muted', text: `Reach ${Math.round(i.threshold * 100)}% in ${names[i.skill]}` })))),
+          h('h3', { text: world === 'build' ? 'Skill gear' : 'Skill pieces' }),
+          h('div', { class: 'items' }, locked.map((i) => h('div', { class: 'item locked' }, h('strong', { text: pieceName(i) }), h('span', { class: 'muted', text: `Reach ${Math.round(i.threshold * 100)}% in ${names[i.skill]}` })))),
         )
       : null,
   );
@@ -1409,6 +1508,7 @@ if (!native && 'serviceWorker' in navigator) navigator.serviceWorker.register('/
       /* no saved sign-in */
     }
   }
+  applyWorld();
   if (state.token) homeScreen();
   else loginScreen();
 })();

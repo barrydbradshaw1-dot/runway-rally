@@ -1,4 +1,5 @@
 // Teacher console. A teacher signs in with their own key (kept in sessionStorage only); the server owner uses ADMIN_TOKEN.
+import { WORLDS, worldById } from '../worlds.js';
 const root = document.getElementById('admin');
 
 // A Brightspace launch hands over a signed teacher session in the URL fragment; it is scoped to that one course.
@@ -598,7 +599,7 @@ async function deleteStudent(s) {
 }
 
 function managePanel() {
-  const { classCode, endsOn, kind, joinOpen, authorizedAt, spanish, familyLinks, selfDelete, allow } = state.data;
+  const { classCode, endsOn, kind, joinOpen, authorizedAt, spanish, familyLinks, selfDelete, allow, world } = state.data;
   const toggle = h('button', {
     text: joinOpen ? 'Close to new students' : 'Open to new students',
     onclick: async () => {
@@ -638,6 +639,29 @@ function managePanel() {
             : 'Spanish help is off. Turn it on to give students a "Ver en español" button on each problem, for English learners.',
         }),
         spanishToggle,
+      )
+    : null;
+  // The game world new students start in. Each student can still switch on their own home screen;
+  // a world is only a look (same math and rewards), so nothing about a student decides it.
+  const worldNow = worldById(world);
+  const worldRow = kind !== 'unregistered'
+    ? h(
+        'div',
+        { class: 'row' },
+        h('p', { text: `Starting world: ${worldNow.name}. New students start there, and each student can switch between ${WORLDS.map((w) => w.name).join(' and ')} on their home screen. Same math and rewards in both.` }),
+        ...WORLDS.filter((w) => w.id !== worldNow.id).map((w) =>
+          h('button', {
+            text: `Start new students in ${w.name}`,
+            onclick: async () => {
+              try {
+                await api(`/api/admin/class/${encodeURIComponent(classCode)}`, { method: 'PATCH', body: { world: w.id } });
+                await reload();
+              } catch (e) {
+                alert(e.message);
+              }
+            },
+          }),
+        ),
       )
     : null;
   // Family progress links and "Delete my data" in the student app. A district can turn them off for all its classes.
@@ -693,6 +717,7 @@ function managePanel() {
     h('h2', { id: 'd-h', text: 'Class data' }),
     joining,
     spanishRow,
+    worldRow,
     familyRow,
     selfDeleteRow,
     districtName ? h('p', { class: 'muted', text: `This class is in ${districtName}.${allow.district.keepDays ? ` ${districtName} has its students' data deleted after ${allow.district.keepDays} days: students who have not played that long, answers older than that, and classes that long after their end date.` : ''}` }) : null,

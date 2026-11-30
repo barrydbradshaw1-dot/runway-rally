@@ -288,6 +288,10 @@ export const DEFAULT_LOOK = {
   wear: ['basic-tee'], // earned pieces the student has on, at most one per spot
 };
 
+// Where a new builder starts in Build Crew, until the student designs their own look. Every choice
+// is still theirs to change, in either world.
+export const BUILD_START_LOOK = { ...DEFAULT_LOOK, hair: 'close-crop', hairColor: 'dark-brown', styleColor: 'sapphire', details: [] };
+
 const byId = (list, id) => list.find((x) => x.id === id);
 export const pick = (field, id) => byId(CHOICES[field], id) || byId(CHOICES[field], DEFAULT_LOOK[field]);
 
@@ -315,13 +319,17 @@ export function cleanLook(raw, { owned = null } = {}) {
 }
 
 // Short words a screen reader can say about the avatar. Only what was picked, never a label.
-export function describeLook(look) {
+export function describeLook(look, { world = 'studio' } = {}) {
   const l = cleanLook(look);
   const st = pick('style', l.style);
   const head = pick('headwear', l.headwear);
   const parts = [];
   if (head.covers !== 'all') parts.push(`${pick('hair', l.hair).name.toLowerCase()} hair`);
   if (head.id !== 'none') parts.push(`${pick('headColor', l.headColor).name.toLowerCase()} ${head.name.toLowerCase()}`);
+  if (world === 'build') {
+    parts.push(`${pick('styleColor', l.styleColor).name.toLowerCase()} work shirt, safety vest, hard hat and work boots`);
+    return `Your builder: ${parts.join(', ')}`;
+  }
   parts.push(st.id === 'studio' ? 'studio tee and shorts' : `${pick('styleColor', l.styleColor).name.toLowerCase()} ${st.name.toLowerCase()}`);
   return `Your designer: ${parts.join(', ')}`;
 }
