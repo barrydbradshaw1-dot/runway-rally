@@ -115,7 +115,14 @@ body.welcome {
 a.button.big { min-height: 60px; font-size: 1.1rem; border-radius: 18px; }
 .welcome a.button.primary { background: linear-gradient(135deg, #6a4cff, #2f8be0); box-shadow: 0 3px 0 #3a2bb0; }
 a.button.teacher { background: linear-gradient(135deg, #24c6a0, #14a89a); color: #fff; box-shadow: 0 3px 0 #0d7a70; }
-.celebrate { font-size: 1rem; min-height: 44px; }
+.extras { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.extras button { font-size: 1rem; min-height: 44px; }
+
+/* designers taking turns: one walks off to the right, the next walks on from the left */
+.model .avatar { transition: opacity 0.45s ease, transform 0.45s ease; }
+.model.leaving .avatar { opacity: 0; transform: translateX(40px); }
+.model.arriving .avatar { animation: walk-on 0.6s ease-out both; }
+@keyframes walk-on { from { opacity: 0; transform: translateX(-40px); } to { opacity: 1; transform: none; } }
 
 /* how it works */
 .how { display: grid; gap: 14px; }
@@ -141,5 +148,5 @@ a.button.teacher { background: linear-gradient(135deg, #24c6a0, #14a89a); color:
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sky span, .logo, .title > span, .title .shine, .spot, .model { animation: none; }
+  .sky span, .logo, .title > span, .title .shine, .spot, .model, .model .avatar { animation: none; transition: none; }
 }

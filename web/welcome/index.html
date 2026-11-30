@@ -14,8 +14,8 @@
   <body class="welcome">
     <!--
       The welcome page: what Runway Rally is, with a little celebration. Static on purpose, so the
-      buttons work without JavaScript. welcome.js only adds the designers on the runway and the
-      sparkles. It sends nothing to the server and stores nothing.
+      buttons work without JavaScript. welcome.js only adds the designers on the runway (they take turns) and
+      the sparkles. It sends nothing to the server and stores nothing.
     -->
     <div class="sky" id="sky" aria-hidden="true"></div>
 
@@ -26,7 +26,7 @@
         <h1 class="title"><span>Welcome to</span> <span class="shine">Runway Rally!</span></h1>
         <p class="tagline">Design fashion. Earn it with math.</p>
 
-        <div class="runway" id="runway" role="img" aria-label="Three anime designers walking a runway in outfits they earned with math">
+        <div class="runway" id="runway" role="img" aria-label="Anime designers of many skin tones and hair styles taking turns on a runway, in outfits they earned with math">
           <div class="spot spot-l" aria-hidden="true"></div>
           <div class="spot spot-r" aria-hidden="true"></div>
           <div class="models" id="models"></div>
@@ -37,7 +37,10 @@
           <a class="button primary big" href="/">I'm a student: start playing</a>
           <a class="button big teacher" href="/teachers/">I'm a teacher: get a free key</a>
         </div>
-        <button type="button" class="ghost celebrate" id="celebrate" hidden>✨ Celebrate again</button>
+        <div class="extras">
+          <button type="button" class="ghost" id="more" hidden>👋 Meet more designers</button>
+          <button type="button" class="ghost celebrate" id="celebrate" hidden>✨ Celebrate again</button>
+        </div>
       </section>
 
       <section class="how" aria-labelledby="how-title">
