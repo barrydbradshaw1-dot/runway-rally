@@ -35,7 +35,7 @@ import {
   setLook,
 } from './logic.js';
 import { createProspects, buildPitch } from './prospects.js';
-import { emailConfig, makeMailer, cleanEmail, emailKey, classifyEmail, emails, linkSecret, unsubToken, readUnsubToken, GRADES, PERSONAL_EMAIL_MESSAGE, UNKNOWN_SCHOOL_MESSAGE } from './teacher-signup.js';
+import { emailConfig, makeMailer, cleanEmail, emailKey, classifyEmail, emails, linkSecret, unsubToken, readUnsubToken, GRADES, PERSONAL_EMAIL_MESSAGE, unknownSchoolMessage, SUPPORT_ROLES, DEFAULT_SUPPORT_EMAIL } from './teacher-signup.js';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -189,6 +189,8 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
   const sendMail = mailer !== undefined ? mailer : makeMailer(mail, { fetchImpl: fetchImpl || globalThis.fetch });
   const unsubSecret = linkSecret(env);
   const bulk = { running: false, last: null };
+  // support form messages sent today (only this count is kept, never the messages)
+  const supportDay = { day: '', n: 0 };
   // Sales targeting data for the owner (see prospects.js and api/tools/build-school-data.mjs).
   const prospects = createProspects(env.PROSPECTS_DATA_DIR ? { dataDir: resolve(env.PROSPECTS_DATA_DIR) } : {});
   // Homework practice: reading a photo of an assignment needs ANTHROPIC_API_KEY (see homework.js).
@@ -485,6 +487,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       provider: mail.provider,
       from: sendMail ? mail.from : null,
       ownerEmail: mail.ownerEmail,
+      supportEmail: mail.supportEmail,
       businessAddress: mail.businessAddress,
       autoApprove: mail.autoApprove,
       signupOpen: mail.signupOpen,
@@ -539,7 +542,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       }
       // keys go to school addresses only: Gmail and other personal email is refused here, with a reason
       if (cls.kind === 'personal') throw new HttpError(400, PERSONAL_EMAIL_MESSAGE);
-      if (cls.kind === 'other' && mail.schoolListOnly) throw new HttpError(400, UNKNOWN_SCHOOL_MESSAGE);
+      if (cls.kind === 'other' && mail.schoolListOnly) throw new HttpError(400, unknownSchoolMessage(mail));
       const name = cleanName(body.name);
       const school = cleanName(body.school, 100);
       const grade = GRADES.includes(String(body.grade)) ? String(body.grade) : null;
@@ -641,6 +644,41 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       if (!id) throw new HttpError(400, "that unsubscribe link isn't right. Reply to any of our emails and we'll take you off");
       if (await store.setTeacherUpdates(id, false)) await store.addAudit(`teacher:${id}`, 'email_unsubscribe', {});
       return send(res, 200, { ok: true });
+    }
+
+    // ----- support form (public): emails SUPPORT_EMAIL with the sender as reply-to, and keeps nothing -----
+    if (path === '/api/support') {
+      if (method === 'GET') return send(res, 200, { formOn: Boolean(sendMail), email: mail.supportEmail, roles: SUPPORT_ROLES });
+      if (method !== 'POST') throw new HttpError(405, 'method not allowed');
+      const writeUs = `Please email ${mail.supportEmail} instead`;
+      if (!sendMail) throw new HttpError(503, `The support form isn't working right now. ${writeUs}`);
+      if (limited('support:' + clientIp(req), 5, 10 * 60_000)) throw new HttpError(429, `too many messages from here. Try again in a few minutes, or email ${mail.supportEmail}`);
+      const body = await readJson(req, 20_000);
+      const done = () => send(res, 202, { ok: true });
+      // the hidden field people never see: bots that fill it in get a normal answer and nothing is sent
+      if (body.website) return done();
+      const name = cleanName(body.name);
+      const email = cleanEmail(body.email);
+      const role = Object.hasOwn(SUPPORT_ROLES, String(body.role)) ? String(body.role) : null;
+      const message = typeof body.message === 'string' ? body.message.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim() : '';
+      if (name.length < 2) throw new HttpError(400, 'enter your name');
+      if (!email) throw new HttpError(400, 'enter your email address so we can write back');
+      if (!role) throw new HttpError(400, 'pick who you are');
+      if (message.length < 10) throw new HttpError(400, 'write a little more about what you need');
+      if (message.length > 4000) throw new HttpError(400, 'that message is too long. Please keep it under 4,000 characters');
+      if (!(Number(body.elapsedMs) >= 3000)) throw new HttpError(400, 'that was very fast. Check the form, then press Send again');
+      const today = isoDay(clock());
+      if (supportDay.day !== today) Object.assign(supportDay, { day: today, n: 0 });
+      if (mail.supportDailyLimit > 0 && supportDay.n >= mail.supportDailyLimit) throw new HttpError(429, `The support form is busy today. ${writeUs}`);
+      supportDay.n += 1;
+      try {
+        await sendMail({ to: mail.supportEmail, replyTo: email, ...emails.support(mail, { name, email, role, message }) });
+      } catch (err) {
+        supportDay.n -= 1;
+        console.error('support email failed:', err.message);
+        throw new HttpError(502, `We couldn't send your message just now. ${writeUs}`);
+      }
+      return done();
     }
 
     if (method === 'POST' && path === '/api/session') {
@@ -1722,6 +1760,8 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       throw new HttpError(404, 'not found');
     }
     const ext = extname(target);
+    // pages are written with the default support address; SUPPORT_EMAIL replaces it everywhere
+    if (ext === '.html' && mail.supportEmail !== DEFAULT_SUPPORT_EMAIL) data = Buffer.from(data.toString('utf8').replaceAll(DEFAULT_SUPPORT_EMAIL, mail.supportEmail));
     const noCache = target.endsWith('index.html') || target.endsWith('sw.js');
     res.writeHead(200, {
       'content-type': MIME[ext] || 'application/octet-stream',

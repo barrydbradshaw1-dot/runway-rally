@@ -165,7 +165,7 @@ function loginScreen(msg = '') {
       if (info?.enabled) google.hidden = false;
     })
     .catch(() => {});
-  show(h('div', { class: 'login stack' }, h('h1', { text: 'Teacher console' }), h('p', { class: 'muted', text: 'See who is learning, who is stuck, and where to pull a small group.' }), h('div', { class: 'card' }, form), google, h('p', { class: 'muted' }, h('a', { href: '/faq/', target: '_blank', rel: 'noopener', text: 'Teacher FAQ' }), ' · ', policyLink('Privacy policy'))));
+  show(h('div', { class: 'login stack' }, h('h1', { text: 'Teacher console' }), h('p', { class: 'muted', text: 'See who is learning, who is stuck, and where to pull a small group.' }), h('div', { class: 'card' }, form), google, h('p', { class: 'muted' }, h('a', { href: '/faq/', target: '_blank', rel: 'noopener', text: 'Teacher FAQ' }), ' · ', policyLink('Privacy policy'), ' · ', h('a', { href: '/support/', target: '_blank', rel: 'noopener', text: 'Help' }))));
 }
 
 // ----- Google Classroom: bring in classes and their rosters -----
@@ -445,7 +445,7 @@ async function classesScreen(notice = '') {
     owner ? emailPanel(emailInfo) : null,
     !owner && state.me?.kind === 'teacher' && state.me.email ? updatesPanel() : null,
     districtPanel,
-    h('section', { class: 'panel' }, h('h2', { text: 'How long data is kept' }), retentionNote(), h('p', { class: 'muted' }, 'Read the full ', policyLink(), ', or the ', h('a', { href: '/faq/', target: '_blank', rel: 'noopener', text: 'teacher FAQ' }), '.')),
+    h('section', { class: 'panel' }, h('h2', { text: 'How long data is kept' }), retentionNote(), h('p', { class: 'muted' }, 'Read the full ', policyLink(), ', the ', h('a', { href: '/faq/', target: '_blank', rel: 'noopener', text: 'teacher FAQ' }), ', or ', h('a', { href: '/support/', target: '_blank', rel: 'noopener', text: 'get help' }), '.')),
   );
 }
 
@@ -1255,7 +1255,7 @@ function emailPanel(info) {
     'section',
     { class: 'panel', 'aria-labelledby': 'e-h' },
     h('h2', { id: 'e-h', text: 'Email teachers' }),
-    h('p', { class: 'muted', text: `${info.subscribed} of ${info.teachers} teachers get updates (${info.withEmail} have an email). Every update has an unsubscribe link; key emails still go to everyone.${info.from ? ` Sent from ${info.from}.` : ''}` }),
+    h('p', { class: 'muted', text: `${info.subscribed} of ${info.teachers} teachers get updates (${info.withEmail} have an email). Every update has an unsubscribe link; key emails still go to everyone.${info.from ? ` Sent from ${info.from}.` : ''}${info.supportEmail ? ` Replies and the support form go to ${info.supportEmail}.` : ''}` }),
     missing.length ? h('div', { class: 'notice' }, h('p', { text: 'Before you can send:' }), h('ul', {}, missing.map((m) => h('li', { text: m })))) : null,
     info.running ? h('p', { class: 'notice', text: 'An update is sending now. Refresh in a minute to see the count.' }) : null,
     h('div', { class: 'stack' }, h('label', {}, 'Subject', subject), h('label', {}, 'Message (plain text)', body)),

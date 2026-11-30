@@ -12,6 +12,9 @@ const API_BASE = (document.querySelector('meta[name="rr-api"]')?.content || '').
 // The privacy policy: the phone build may name its own address; otherwise the page on the server.
 const PRIVACY_URL = document.querySelector('meta[name="rr-privacy"]')?.content || `${API_BASE}/privacy/`;
 const privacyLink = (text = 'Privacy policy', cls = 'muted center') => h('a', { class: cls, href: PRIVACY_URL, target: '_blank', rel: 'noopener', text });
+// Help for teachers and families (the support page on the server, also from the phone apps).
+const SUPPORT_URL = `${API_BASE}/support/`;
+const supportLink = (text = 'Help for grown-ups', cls = 'muted center') => h('a', { class: cls, href: SUPPORT_URL, target: '_blank', rel: 'noopener', text });
 const native = Boolean(window.Capacitor?.isNativePlatform?.());
 const plugin = (name) => (native ? window.Capacitor?.Plugins?.[name] : undefined);
 // The phone can clear web storage when space runs low, so the app also keeps the sign-in in Preferences.
@@ -268,7 +271,7 @@ function loginScreen(msg = '') {
     h('label', {}, 'Nickname (no real names, please)', nick),
     err,
     go,
-    h('p', { class: 'muted join-note' }, 'Your teacher set up this class for school. Runway Rally keeps your nickname and what you do in the game, and nothing else about you. ', privacyLink('Privacy policy', '')),
+    h('p', { class: 'muted join-note' }, 'Your teacher set up this class for school. Runway Rally keeps your nickname and what you do in the game, and nothing else about you. ', privacyLink('Privacy policy', ''), ' · ', supportLink('Help for grown-ups', '')),
   );
   // Classes imported from Google Classroom: students sign in with their school Google account.
   // Only on the website (the phone apps can't finish a Google sign-in), and only when the server has it on.
@@ -558,6 +561,7 @@ function grownUps(st) {
         ? h('button', { class: 'ghost', text: 'Delete my data', onclick: deleteScreen })
         : h('p', { class: 'muted', text: 'To delete your data, ask your teacher. Your school handles deleting student data.' }),
       privacyLink(),
+      supportLink('Help and support'),
     ),
   );
   out.append(details);

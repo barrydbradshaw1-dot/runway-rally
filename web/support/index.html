@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#6a4cff" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="description" content="Help with Runway Rally for teachers, schools and families: the teacher FAQ, lost keys, privacy, and how to reach us." />
+    <title>Help and support · Runway Rally</title>
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/support/support.css" />
+  </head>
+  <body>
+    <!--
+      The support page. The address below is the default; the server swaps in SUPPORT_EMAIL from .env
+      when it's set to something else. The form (support.js) emails that address and keeps nothing.
+    -->
+    <main class="policy card" id="support">
+      <p><a href="/">← Runway Rally</a></p>
+      <h1>Help and support</h1>
+      <p>Most answers are a click away:</p>
+      <ul>
+        <li><a href="/faq/">Teacher FAQ</a>: keys, classes, Spanish help, homework practice, Brightspace and student data.</li>
+        <li><a href="/teachers/">Get a free teacher key</a> with your school email.</li>
+        <li><a href="/teachers/#lost">Lost your teacher key?</a> We'll email you a new one.</li>
+        <li><strong>A student lost their sign-in code?</strong> Their teacher can give them a new one: <strong>New sign-in code</strong> on the student's row in the teacher console.</li>
+        <li><a href="/privacy/">Privacy policy</a>, including how a family can see, correct or delete a student's information.</li>
+      </ul>
+
+      <h2>Write to us</h2>
+      <p>Email <a href="mailto:support@runwayrallymath.com">support@runwayrallymath.com</a>. A person reads every message, usually within one school day.</p>
+      <div id="support-form"></div>
+      <p class="muted">Runway Rally is made by Nexus Data Engineering in Georgia.</p>
+    </main>
+    <script type="module" src="/support/support.js"></script>
+  </body>
+</html>

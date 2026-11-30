@@ -501,7 +501,7 @@ test('the teacher FAQ is served, plain, and linked from sign-up and the console'
     assert.match(page.headers.get('content-type'), /text\/html/);
     assert.match(page.text, /Teacher FAQ/);
     assert.ok(!/<script/i.test(page.text), 'plain page, no scripts');
-    assert.ok(page.text.includes('support@nexusdataengineering.com'));
+    assert.ok(page.text.includes('support@runwayrallymath.com'));
     // the limits it names are the defaults the server uses
     assert.match(page.text, /5 classes and 150 students/);
     assert.ok((await call('/teachers/teachers.js')).text.includes('/faq/'));
