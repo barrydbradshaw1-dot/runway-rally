@@ -24,11 +24,11 @@
       <h2>2. What we collect</h2>
       <p>We collect as little as we can. We do not ask for a student's real name, email address, birthday, age, phone number, photo, address or location, and there is no chat.</p>
       <ul>
-        <li><strong>To sign in:</strong> a class code from the teacher and a nickname the student makes up. Nicknames that look like a full real name, or that contain rude words, are turned down, and a teacher can rename a student at any time. If the school opens Runway Rally from Brightspace, we instead receive a coded Brightspace user ID and course ID, and we make up a nickname such as "Designer 4821". A school can choose to have us show first name and last initial instead.</li>
+        <li><strong>To sign in:</strong> a class code from the teacher and a nickname the student makes up. Nicknames that look like a full real name, or that contain rude words, are turned down, and a teacher can rename a student at any time. If the school opens Runway Rally from Brightspace, we instead receive a coded Brightspace user ID and course ID, and we make up a nickname such as "Designer 4821". We don't store those IDs as they arrive: we keep a keyed one-way hash to recognize the student and the course, and an encrypted copy that only our server can open, used only to send grades back to Brightspace. A school can choose to have us show first name and last initial instead.</li>
         <li><strong>Learning progress:</strong> which problems a student answered, right or wrong, hints used, skills check results, skill levels, time practiced each day, streaks, the look the student picked for their designer, and the rewards earned in the game.</li>
         <li><strong>Sign-in codes:</strong> a recovery code and a family progress link, so progress follows the student to a new device. We keep only a scrambled (hashed) form of these, so we cannot read them.</li>
         <li><strong>Spanish help:</strong> if the teacher turns on Spanish help for the class, the teacher can set a student to see problems in Spanish first. We keep only that yes-or-no setting.</li>
-        <li><strong>Teacher assignments:</strong> a teacher can add their own practice problems, by typing them in or by uploading a photo of a blank assignment. The photo is read once to find the problems and is then thrown away; we keep only the typed problems, answers and hints the teacher saves. Students never upload photos.</li>
+        <li><strong>Teacher assignments:</strong> a teacher can add their own practice problems, by typing them in or by uploading a photo of a blank assignment. The photo is read once to find the problems. Runway Rally doesn't keep it; we keep only the typed problems, answers and hints the teacher saves. Our AI provider, Anthropic, deletes the photo within 30 days, unless it is flagged for breaking Anthropic's usage policy or the law requires Anthropic to keep it longer, and doesn't use it to train its models. Students never upload photos.</li>
         <li><strong>Technical information:</strong> the student's time zone offset (to count days correctly, not saved) and IP address (held for about a minute to stop abuse, not saved).</li>
       </ul>
       <p>We do not use cookies, advertising, analytics services or tracking from other companies. The app stores a sign-in key in the browser so the student stays signed in.</p>
@@ -44,9 +44,9 @@
       <ul>
         <li>The student.</li>
         <li>The student's teacher, for their own class only.</li>
-        <li>Anyone holding the student's family progress link, which shows a read-only summary. The student can turn the old link off by making a new one.</li>
+        <li>Anyone holding the student's family progress link, which shows a read-only summary. The student can turn the old link off by making a new one. A teacher, school or district can turn family links off, which also stops links already made from working.</li>
         <li>The school's Brightspace, which receives the practice grade.</li>
-        <li>Our AI provider, Anthropic, which reads only the assignment photos teachers choose to upload, never any student information, so it can find the problems on the page.</li>
+        <li>Our AI provider, Anthropic, which reads only the assignment photos teachers choose to upload, never any student information, so it can find the problems on the page. It deletes them within 30 days, as described above, and doesn't train on them.</li>
         <li>Our hosting provider, DigitalOcean, which runs our servers in New York, in the United States, and cannot use the data for itself.</li>
       </ul>
       <p>We share information otherwise only if the law requires it, to protect someone's safety, or if Runway Rally is sold, in which case the new owner must keep this promise.</p>
@@ -61,7 +61,7 @@
       <p>We follow Georgia's Student Data Privacy, Accessibility, and Transparency Act. We don't use student data for targeted advertising, don't sell it, and don't build profiles except for school purposes. When a school or district asks us to delete a student's information, we delete it within 45 days.</p>
 
       <h2>8. How we keep it safe</h2>
-      <p>All connections use HTTPS. Sign-in codes and keys are stored only in scrambled form. Answers are checked on our server. Each teacher has their own login and sees only their own classes, and every deletion, rename and download of a student's data is logged. Only one administrator (the developer) can reach the server, behind a firewall, with SSH keys. Database backups are encrypted. Server logs are rotated so they don't pile up.</p>
+      <p>All connections use HTTPS. Sign-in codes and keys are stored only in scrambled form. Answers are checked on our server. Each teacher has their own login and sees only their own classes, and every deletion, rename and download of a student's data is logged. Only one administrator (the developer) can reach the server, behind a firewall, with SSH keys. The backups Runway Rally makes of its database are encrypted with our own key. DigitalOcean also takes a daily copy of the whole server, which DigitalOcean doesn't encrypt at rest but keeps in the same data center and doesn't make reachable from outside. Server logs are rotated so they don't pile up.</p>
       <p>If student information is ever accessed by someone who shouldn't have it, we will tell affected schools within 72 hours of learning of it, and help them notify families.</p>
 
       <h2>9. How long we keep it</h2>
@@ -70,14 +70,15 @@
         <li><strong>Answer history:</strong> each answer and finished problem is deleted after 12 months. The problem a student is working on is kept.</li>
         <li><strong>Students who stop playing:</strong> a student who hasn't played for 2 years is deleted, with all their information.</li>
         <li><strong>When a class ends:</strong> a class with a last day set is deleted, with all its students, 30 days after that day. When a school's agreement ends, we set that day or delete the school's classes, so its information is gone within 30 days.</li>
-        <li><strong>Deletion requests:</strong> a teacher, or we, can delete a student or a whole class at once from the teacher console, well within Georgia's 45 days. A student can also delete their own data from the app.</li>
-        <li><strong>Backups:</strong> the last 14 backups are kept, so deleted information leaves the backups within about 14 days.</li>
+        <li><strong>Deletion requests:</strong> a teacher, or we, can delete a student or a whole class at once from the teacher console, well within Georgia's 45 days. A student can also delete their own data from the app, unless their teacher, school or district has turned that off, in which case the student asks the teacher. We can also delete everything for a whole district at once.</li>
+        <li><strong>Backups:</strong> Runway Rally keeps its last 14 database backups, so deleted information leaves them within about 14 days. DigitalOcean's daily server copies are kept for 7 days, so deleted information leaves those within about 7 days. Nobody uses backups except to restore the service after a failure.</li>
       </ul>
 
       <h2>10. Your choices</h2>
       <ul>
         <li><strong>Parents and students</strong> can ask their school, or write to <a href="mailto:support@nexusdataengineering.com">support@nexusdataengineering.com</a>, to see a student's information, correct it, or delete it. We will verify the request with the school before acting.</li>
         <li><strong>Schools</strong> can download their class data, or one student's full record, from the teacher console at any time, and can delete any student or a whole class there themselves or ask us to.</li>
+        <li><strong>Districts</strong> can have all their classes grouped under the district, turn off family progress links or students deleting their own data for every class at once, and ask us to delete all of the district's information in one step.</li>
       </ul>
 
       <h2>11. Changes</h2>

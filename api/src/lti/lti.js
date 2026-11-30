@@ -1,11 +1,14 @@
 // LTI 1.3 (LTI Advantage) tool side: OIDC login, launch validation, roster (NRPS) and grade passback (AGS).
 // Written against the 1EdTech spec and D2L Brightspace's registration model (client id, deployment id,
 // auth endpoint, token endpoint, keyset URL, audience). Student privacy: no names or emails are stored unless
-// LTI_STORE_NAMES=1, and then only "First L." is kept as the display nickname.
+// LTI_STORE_NAMES=1, and then only "First L." is kept as the display nickname. Brightspace user and course IDs
+// (and the roster and grade addresses, which contain the course ID) are never stored as they are: only a keyed
+// hash and an encrypted copy, see protect.js.
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { LtiError, decodeJwt, verifyRs256, signRs256, JwksCache } from './jwt.js';
 import { newStudent } from '../logic.js';
 import { SKILL_IDS } from '../skills.js';
+import { legacyLtiKey } from './protect.js';
 
 const NS = 'https://purl.imsglobal.org/spec/lti/claim/';
 const CLAIM = {
@@ -28,6 +31,12 @@ const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 const str = (v, max = 2000) => (typeof v === 'string' && v.length <= max ? v : '');
 
 export function createLtiService({ store, config, fetchImpl = globalThis.fetch, now = () => Date.now(), log = console }) {
+  const { tag, seal, open } = config.protect;
+  // what is stored instead of a raw Brightspace ID
+  const userKey = (iss, dep, contextId, sub) => tag(`user|${iss}|${dep}|${contextId}|${sub}`);
+  const subTag = (iss, sub) => tag(`sub|${iss}|${sub}`);
+  const contextTag = (iss, dep, contextId) => tag(`ctx|${iss}|${dep}|${contextId}`);
+  const linkKey = (resourceLinkId) => (resourceLinkId ? tag(`link|${resourceLinkId}`) : 'default');
   const jwks = new JwksCache(fetchImpl, { now });
   const states = new Map(); // OIDC state -> { nonce, iss, clientId, exp }. Single container; use the database if you scale out.
   const tokenCache = new Map();
@@ -125,12 +134,16 @@ export function createLtiService({ store, config, fetchImpl = globalThis.fetch, 
       iss: platform.issuer,
       clientId: platform.clientId,
       deploymentId,
-      contextId: ctx.id,
+      contextTag: contextTag(platform.issuer, deploymentId, ctx.id),
       contextTitle: str(ctx.title || ctx.label, 120).replace(/[<>]/g, ''),
       lastLaunchAt: new Date(now()).toISOString(),
     };
-    if (nrps?.context_memberships_url && allowedService(platform, nrps.context_memberships_url)) patch.nrpsUrl = nrps.context_memberships_url;
-    if (ags?.lineitems) patch.agsLineitems = ags.lineitems;
+    if (platform.districtId) {
+      const existing = await store.getClass(classCode);
+      if (!existing?.districtId) patch.districtId = platform.districtId;
+    }
+    if (nrps?.context_memberships_url && allowedService(platform, nrps.context_memberships_url)) patch.nrpsSealed = seal(nrps.context_memberships_url);
+    if (ags?.lineitems) patch.agsLineitemsSealed = seal(ags.lineitems);
     const cls = await store.upsertClass(classCode, patch);
 
     if (isInstructor) {
@@ -138,11 +151,23 @@ export function createLtiService({ store, config, fetchImpl = globalThis.fetch, 
       return { kind: 'teacher', location: `/admin/#lti=${session}` };
     }
 
-    const ltiKey = sha256(`${platform.issuer}|${deploymentId}|${ctx.id}|${c.sub}`);
-    const info = { ltiKey, iss: platform.issuer, clientId: platform.clientId, deploymentId, sub: c.sub, contextId: ctx.id, resourceLinkId: str(rl?.id, 200) || null, ags };
+    const ltiKey = userKey(platform.issuer, deploymentId, ctx.id, c.sub);
+    const resourceLinkId = str(rl?.id, 200) || null;
+    const info = {
+      ltiKey,
+      iss: platform.issuer,
+      clientId: platform.clientId,
+      deploymentId,
+      subTag: subTag(platform.issuer, c.sub),
+      subSealed: seal(c.sub),
+      linkKey: linkKey(resourceLinkId),
+      resourceLinkSealed: seal(resourceLinkId),
+      ags: ags && { lineitem: seal(ags.lineitem), lineitems: seal(ags.lineitems), scope: ags.scope },
+    };
     const token = randomBytes(24).toString('base64url');
     const hash = sha256(token);
-    let student = await store.getStudentByLtiKey(ltiKey);
+    // students saved before IDs were protected are found by the old hash once, then rewritten
+    let student = (await store.getStudentByLtiKey(ltiKey)) || (await store.getStudentByLtiKey(legacyLtiKey(platform.issuer, deploymentId, ctx.id, c.sub)));
     if (!student) {
       student = newStudent({ id: randomUUID(), classCode, nickname: nicknameFor(c) });
       student.lti = info;
@@ -196,15 +221,16 @@ export function createLtiService({ store, config, fetchImpl = globalThis.fetch, 
   }
 
   // ---------- NRPS: who is enrolled (ids and roles only, no names) ----------
+  const rosterUrlOf = (cls) => open(cls?.nrpsSealed);
   async function roster(cls) {
-    if (!cls?.nrpsUrl) return null;
+    if (!cls?.nrpsSealed) return null;
     const cached = rosterCache.get(cls.code);
     if (cached && cached.exp > now()) return cached.value;
     const platform = config.findPlatform(cls.iss, cls.clientId);
     if (!platform) return null;
     const token = await accessToken(platform, [SCOPE.nrps]);
     const learners = new Set();
-    let url = cls.nrpsUrl;
+    let url = rosterUrlOf(cls);
     for (let page = 0; url && page < 20; page++) {
       if (!allowedService(platform, url)) break;
       const res = await fetchImpl(url, { headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.ims.lti-nrps.v2.membershipcontainer+json' } });
@@ -212,7 +238,8 @@ export function createLtiService({ store, config, fetchImpl = globalThis.fetch, 
       const body = await res.json();
       for (const m of body.members || []) {
         const isLearner = (m.roles || []).some((r) => /(^|#)Learner$/.test(r));
-        if (isLearner && m.status !== 'Inactive' && typeof m.user_id === 'string') learners.add(m.user_id);
+        // kept only as keyed hashes, to compare with the students who have launched
+        if (isLearner && m.status !== 'Inactive' && typeof m.user_id === 'string') learners.add(subTag(cls.iss, m.user_id));
       }
       const next = /<([^>]+)>\s*;\s*rel="?next"?/i.exec(res.headers.get('link') || '');
       url = next ? new URL(next[1], url).toString() : null;
@@ -224,11 +251,11 @@ export function createLtiService({ store, config, fetchImpl = globalThis.fetch, 
 
   async function rosterSummary(classCode, students) {
     const cls = await store.getClass(classCode);
-    if (!cls?.nrpsUrl) return null;
+    if (!cls?.nrpsSealed) return null;
     try {
       const r = await roster(cls);
       if (!r) return null;
-      const launched = students.filter((s) => s.lti?.sub && r.learners.has(s.lti.sub)).length;
+      const launched = students.filter((s) => s.lti?.subTag && r.learners.has(s.lti.subTag)).length;
       return { enrolled: r.learners.size, launched, notLaunched: Math.max(0, r.learners.size - launched) };
     } catch (err) {
       log.warn?.(`roster lookup failed for ${classCode}: ${err.message}`);
@@ -246,18 +273,18 @@ export function createLtiService({ store, config, fetchImpl = globalThis.fetch, 
     return Math.min(100, student.stats.commissions * 20); // effort based: 5 finished commissions = full marks
   }
 
-  async function ensureLineItem(cls, platform, ags, resourceLinkId) {
-    const key = resourceLinkId || 'default';
+  async function ensureLineItem(cls, platform, lineitemsUrl, scope, resourceLinkId, key) {
     const prev = classLocks.get(cls.code) || Promise.resolve();
     let release;
     classLocks.set(cls.code, new Promise((r) => (release = r)));
     await prev;
     try {
       const fresh = await store.getClass(cls.code);
-      if (fresh?.lineitems?.[key]) return fresh.lineitems[key];
-      if (!ags.lineitems || !ags.scope.includes(SCOPE.lineitem)) return null;
+      const known = open(fresh?.lineitemsSealed?.[key]);
+      if (known) return known;
+      if (!lineitemsUrl || !scope.includes(SCOPE.lineitem)) return null;
       const token = await accessToken(platform, [SCOPE.lineitem]);
-      const res = await fetchImpl(ags.lineitems, {
+      const res = await fetchImpl(lineitemsUrl, {
         method: 'POST',
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/vnd.ims.lis.v2.lineitem+json', accept: 'application/vnd.ims.lis.v2.lineitem+json' },
         body: JSON.stringify({ scoreMaximum: 100, label: 'Runway Rally practice', tag: 'runway-rally', ...(resourceLinkId ? { resourceLinkId } : {}) }),
@@ -265,7 +292,7 @@ export function createLtiService({ store, config, fetchImpl = globalThis.fetch, 
       if (!res.ok) throw new Error(`line item create failed (${res.status})`);
       const item = await res.json();
       if (!item.id || !allowedService(platform, item.id)) throw new Error('line item response was not usable');
-      await store.upsertClass(cls.code, { lineitems: { ...(fresh?.lineitems || {}), [key]: item.id } });
+      await store.upsertClass(cls.code, { lineitemsSealed: { ...(fresh?.lineitemsSealed || {}), [key]: seal(item.id) } });
       return item.id;
     } finally {
       release();
@@ -274,12 +301,18 @@ export function createLtiService({ store, config, fetchImpl = globalThis.fetch, 
 
   async function postScore(student) {
     const l = student.lti;
-    if (!l?.sub || !l.ags) return { skipped: 'no grade service for this launch' };
+    if (!l?.subSealed || !l.ags) return { skipped: 'no grade service for this launch' };
     if (!l.ags.scope.includes(SCOPE.score)) return { skipped: 'score scope was not granted' };
+    const userId = open(l.subSealed);
+    if (!userId) return { skipped: 'the Brightspace user could not be read; the next launch refreshes it' };
     const platform = config.findPlatform(l.iss, l.clientId);
     const cls = await store.getClass(student.classCode);
     if (!platform || !cls) return { skipped: 'unknown platform or class' };
-    const lineitem = l.ags.lineitem || cls.lineitems?.[l.resourceLinkId || 'default'] || (await ensureLineItem(cls, platform, l.ags, l.resourceLinkId));
+    const key = l.linkKey || 'default';
+    const lineitem =
+      open(l.ags.lineitem) ||
+      open(cls.lineitemsSealed?.[key]) ||
+      (await ensureLineItem(cls, platform, open(l.ags.lineitems), l.ags.scope, open(l.resourceLinkSealed), key));
     if (!lineitem) return { skipped: 'no grade column available' };
 
     const score = computeScore(student);
@@ -290,7 +323,7 @@ export function createLtiService({ store, config, fetchImpl = globalThis.fetch, 
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/vnd.ims.lis.v1.score+json' },
       body: JSON.stringify({
-        userId: l.sub,
+        userId,
         scoreGiven: score,
         scoreMaximum: 100,
         activityProgress: score >= 100 ? 'Completed' : 'InProgress',
@@ -300,6 +333,46 @@ export function createLtiService({ store, config, fetchImpl = globalThis.fetch, 
     });
     if (!res.ok) throw new Error(`score post failed (${res.status})`);
     return { posted: true, score };
+  }
+
+  // ---------- upgrade: rows saved before IDs were protected ----------
+  // Rewrites any class or student that still holds a raw Brightspace ID. Runs when the server starts.
+  // Students keep their progress and are found again on their next launch.
+  async function upgradeStoredIds() {
+    const out = { classes: 0, students: 0 };
+    for (const c of await store.listClasses()) {
+      if (c.kind !== 'lti' || !('contextId' in c || 'nrpsUrl' in c || 'agsLineitems' in c || 'lineitems' in c)) continue;
+      const { contextId, nrpsUrl, agsLineitems, lineitems, students: _n, ...rest } = c;
+      const data = { ...rest };
+      if (contextId) data.contextTag = contextTag(c.iss, c.deploymentId, contextId);
+      if (nrpsUrl) data.nrpsSealed = seal(nrpsUrl);
+      if (agsLineitems) data.agsLineitemsSealed = seal(agsLineitems);
+      if (lineitems && typeof lineitems === 'object') {
+        data.lineitemsSealed = { ...(c.lineitemsSealed || {}) };
+        for (const [k, v] of Object.entries(lineitems)) data.lineitemsSealed[k === 'default' ? k : linkKey(k)] = seal(v);
+      }
+      await store.replaceClass(c.code, data);
+      out.classes++;
+    }
+    for (const s of await store.listLtiStudents()) {
+      const l = s.lti;
+      if (!l || !('sub' in l || 'contextId' in l || 'resourceLinkId' in l)) continue;
+      s.lti = {
+        ltiKey: l.sub && l.contextId ? userKey(l.iss, l.deploymentId, l.contextId, l.sub) : l.ltiKey,
+        iss: l.iss,
+        clientId: l.clientId,
+        deploymentId: l.deploymentId,
+        subTag: l.sub ? subTag(l.iss, l.sub) : null,
+        subSealed: seal(l.sub),
+        linkKey: linkKey(l.resourceLinkId),
+        resourceLinkSealed: seal(l.resourceLinkId),
+        ags: l.ags ? { lineitem: seal(l.ags.lineitem), lineitems: seal(l.ags.lineitems), scope: Array.isArray(l.ags.scope) ? l.ags.scope : [] } : null,
+      };
+      await store.rewriteStudent(s);
+      out.students++;
+    }
+    if (out.classes || out.students) log.log?.(`LTI: protected stored Brightspace IDs (${out.classes} classes, ${out.students} students)`);
+    return out;
   }
 
   // fire and forget from the request path; failures are logged, never shown to the student
@@ -317,6 +390,8 @@ export function createLtiService({ store, config, fetchImpl = globalThis.fetch, 
     launch,
     roster,
     rosterSummary,
+    hasRoster: (cls) => Boolean(cls?.nrpsSealed),
+    upgradeStoredIds,
     postScore,
     schedulePostScore,
     settle: () => Promise.allSettled([...pending]),

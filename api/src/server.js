@@ -342,11 +342,32 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
     endsOn: c.endsOn || null,
     joinOpen: c.joinOpen !== false,
     spanish: c.spanish === true,
+    familyLinks: c.familyLinks !== false,
+    selfDelete: c.selfDelete !== false,
+    districtId: c.districtId || null,
     authorizedAt: c.authorization?.at || null,
     authorizedPolicy: c.authorization?.policy || null,
     createdAt: c.createdAt || null,
     students: c.students ?? null,
   });
+
+  // What a class lets its students do. Family progress links and "Delete my data" are on unless the
+  // class's teacher or its district turned them off. A district's choice applies to all its classes.
+  async function allowFor(cls) {
+    const district = cls?.districtId ? await store.getDistrict(cls.districtId) : null;
+    return {
+      familyLinks: cls?.familyLinks !== false && district?.familyLinks !== false,
+      selfDelete: cls?.selfDelete !== false && district?.selfDelete !== false,
+      district: district ? { id: district.id, name: district.name, familyLinks: district.familyLinks !== false, selfDelete: district.selfDelete !== false } : null,
+    };
+  }
+  const allowForStudent = async (s) => allowFor(s?.classCode ? await store.getClass(s.classCode) : null);
+  const districtOut = (d) => ({ id: d.id, name: d.name, familyLinks: d.familyLinks !== false, selfDelete: d.selfDelete !== false, createdAt: d.createdAt || null, classes: d.classes ?? null, students: d.students ?? null });
+  async function cleanDistrictId(raw) {
+    if (raw === null || raw === '') return null;
+    if (typeof raw !== 'string' || !UUID.test(raw) || !(await store.getDistrict(raw))) throw new HttpError(400, 'unknown district');
+    return raw;
+  }
 
   // The class has the Spanish help ("Ver en español") turned on. Off unless a teacher turns it on.
   async function spanishOn(student) {
@@ -661,6 +682,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       if (!/^[A-Za-z0-9_-]{32,64}$/.test(key)) throw new HttpError(401, 'this progress link is not valid');
       const found = await store.getStudentByKey('progress', sha256('progress:' + key));
       if (!found) throw new HttpError(404, 'this progress link was replaced or is not valid. Ask for a new one');
+      if (!(await allowForStudent(found)).familyLinks) throw new HttpError(403, "this student's school has turned off family progress links. Ask the teacher how the student is doing");
       return send(res, 200, progressSummary(found, { now: clock(), tz: tzOf(req) }));
     }
 
@@ -803,6 +825,9 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         endsOn: cls?.endsOn || null,
         joinOpen: cls ? cls.joinOpen !== false : false,
         spanish: cls?.spanish === true,
+        familyLinks: cls?.familyLinks !== false,
+        selfDelete: cls?.selfDelete !== false,
+        allow: await allowFor(cls),
         authorizedAt: cls?.authorization?.at || null,
         authorizedPolicy: cls?.authorization?.policy || null,
         policyVersion: POLICY_VERSION,
@@ -813,7 +838,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         assignments: (cls?.assignments || []).map(assignmentOut),
         homework: { photos: Boolean(photoReader) },
       };
-      if (cls?.nrpsUrl) out.roster = await lti.rosterSummary(code, list);
+      if (lti.hasRoster(cls)) out.roster = await lti.rosterSummary(code, list);
       return send(res, 200, out);
     }
 
@@ -899,6 +924,15 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         if (typeof body.spanish !== 'boolean') throw new HttpError(400, 'spanish should be true or false');
         patch.spanish = body.spanish;
       }
+      for (const k of ['familyLinks', 'selfDelete']) {
+        if (body[k] === undefined) continue;
+        if (typeof body[k] !== 'boolean') throw new HttpError(400, `${k} should be true or false`);
+        patch[k] = body[k];
+      }
+      if (body.districtId !== undefined) {
+        requireOwner(who);
+        patch.districtId = await cleanDistrictId(body.districtId);
+      }
       if (body.agree === true) patch.authorization = authorization(who);
       if (body.name !== undefined) patch.name = cleanName(body.name) || cls.name;
       if (body.endsOn !== undefined) {
@@ -906,7 +940,11 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         patch.endsOn = body.endsOn;
       }
       if (who.role === 'owner' && body.teacherId !== undefined) patch.teacherId = body.teacherId && UUID.test(body.teacherId) ? body.teacherId : null;
-      return send(res, 200, { class: classOut(await store.upsertClass(code, patch)) });
+      const saved = await store.upsertClass(code, patch);
+      for (const k of ['familyLinks', 'selfDelete', 'districtId']) {
+        if (k in patch) await store.addAudit(actorOf(who), k === 'districtId' ? 'class_district' : `class_${k}`, { classCode: code, ...(k === 'districtId' ? { districtId: patch[k] } : { on: patch[k] }) });
+      }
+      return send(res, 200, { class: classOut(saved) });
     }
 
     if (method === 'GET' && path === '/api/admin/me') {
@@ -968,7 +1006,10 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
           if (!UUID.test(body.teacherId)) throw new HttpError(400, 'unknown teacher');
           teacherId = body.teacherId;
         }
-        const data = { kind: 'manual', name, endsOn, joinOpen: true, authorization: authorization(who), createdAt: new Date(clock()).toISOString(), ...(teacherId ? { teacherId } : {}) };
+        // a class goes into the district the owner picks, or else its teacher's district
+        let districtId = who.role === 'owner' && body.districtId ? await cleanDistrictId(body.districtId) : null;
+        if (!districtId && teacherId) districtId = (await store.getTeacher(teacherId))?.districtId || null;
+        const data = { kind: 'manual', name, endsOn, joinOpen: true, authorization: authorization(who), createdAt: new Date(clock()).toISOString(), ...(teacherId ? { teacherId } : {}), ...(districtId ? { districtId } : {}) };
         // the owner may register a code students already use (classes made before teacher logins)
         if (who.role === 'owner' && body.code) {
           const code = cleanClassCode(body.code);
@@ -984,6 +1025,63 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         throw new HttpError(500, 'could not make a class code, try again');
       }
       throw new HttpError(405, 'method not allowed');
+    }
+
+    // ----- districts (owner only) -----
+    //   GET    /api/admin/districts                       every district, with class and student counts
+    //   POST   /api/admin/districts        { name }
+    //   PATCH  /api/admin/districts/ID     { name?, familyLinks?, selfDelete? }
+    //   DELETE /api/admin/districts/ID/data { confirm: name }  deletes every class in it, with all their students
+    //   DELETE /api/admin/districts/ID     removes the district; its classes stay, without a district
+    if (path === '/api/admin/districts' || path.startsWith('/api/admin/districts/')) {
+      if (limited('admin:' + clientIp(req), 30)) throw new HttpError(429, 'too many attempts, wait a minute');
+      const who = await requireTeacher(req);
+      requireOwner(who);
+      if (path === '/api/admin/districts') {
+        if (method === 'GET') return send(res, 200, { districts: (await store.listDistricts()).map(districtOut) });
+        if (method === 'POST') {
+          const body = await readJson(req);
+          const name = cleanName(body.name, 100);
+          if (!name) throw new HttpError(400, "enter the district's name");
+          const d = { id: randomUUID(), name, familyLinks: body.familyLinks !== false, selfDelete: body.selfDelete !== false };
+          await store.createDistrict(d);
+          await store.addAudit('owner', 'add_district', { districtId: d.id });
+          return send(res, 201, { district: districtOut(await store.getDistrict(d.id)) });
+        }
+        throw new HttpError(405, 'method not allowed');
+      }
+      const [id, sub] = path.slice('/api/admin/districts/'.length).split('/');
+      if (!UUID.test(id)) throw new HttpError(404, 'not found');
+      const d = await store.getDistrict(id);
+      if (!d) throw new HttpError(404, 'district not found');
+      if (method === 'PATCH' && !sub) {
+        const body = await readJson(req);
+        const patch = {};
+        if (body.name !== undefined) patch.name = cleanName(body.name, 100) || d.name;
+        for (const k of ['familyLinks', 'selfDelete']) {
+          if (body[k] === undefined) continue;
+          if (typeof body[k] !== 'boolean') throw new HttpError(400, `${k} should be true or false`);
+          patch[k] = body[k];
+        }
+        const saved = await store.updateDistrict(id, patch);
+        await store.addAudit('owner', 'district_settings', { districtId: id, ...(patch.familyLinks !== undefined ? { familyLinks: patch.familyLinks } : {}), ...(patch.selfDelete !== undefined ? { selfDelete: patch.selfDelete } : {}) });
+        return send(res, 200, { district: districtOut(saved) });
+      }
+      // a district's agreement ended, or it asked for all its data to go: delete every class tagged with it
+      if (method === 'DELETE' && sub === 'data') {
+        const body = await readJson(req);
+        const typed = typeof body.confirm === 'string' ? body.confirm.trim().toLowerCase() : '';
+        if (!typed || typed !== d.name.trim().toLowerCase()) throw new HttpError(400, "type the district's name to confirm");
+        const r = await store.deleteDistrictData(id);
+        await store.addAudit('owner', 'delete_district_data', { districtId: id, classes: r.classes, students: r.students });
+        return send(res, 200, { deleted: r });
+      }
+      if (method === 'DELETE' && !sub) {
+        await store.deleteDistrict(id);
+        await store.addAudit('owner', 'remove_district', { districtId: id });
+        return send(res, 200, { removed: true });
+      }
+      throw new HttpError(404, 'not found');
     }
 
     // ----- teacher logins (owner only) -----
@@ -1026,6 +1124,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         return send(res, 200, { key });
       }
       // the owner gives one teacher more (or fewer) classes or students; null goes back to the default
+      // or puts the teacher in a district: their classes without a district, and new ones, go into it
       if (method === 'PATCH' && !sub) {
         const body = await readJson(req);
         const out = {};
@@ -1038,7 +1137,19 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
           await store.addAudit('owner', 'teacher_email', { teacherId: id, set: Boolean(email) });
           out.email = email;
         }
-        if ('maxClasses' in body || 'maxStudents' in body || !('email' in body)) {
+        if ('districtId' in body) {
+          const districtId = await cleanDistrictId(body.districtId);
+          if (!(await store.setTeacherDistrict(id, districtId))) throw new HttpError(404, 'teacher not found');
+          let moved = 0;
+          if (districtId) {
+            for (const c of await store.listClasses({ teacherId: id })) {
+              if (!c.districtId) await store.upsertClass(c.code, { districtId }), moved++;
+            }
+          }
+          await store.addAudit('owner', 'teacher_district', { teacherId: id, districtId, classes: moved });
+          Object.assign(out, { districtId, classesMoved: moved });
+        }
+        if ('maxClasses' in body || 'maxStudents' in body || !('email' in body || 'districtId' in body)) {
           const maxClasses = cleanLimit(body.maxClasses ?? null, 'Classes');
           const maxStudents = cleanLimit(body.maxStudents ?? null, 'Students');
           if (!(await store.setTeacherLimits(id, { maxClasses, maxStudents }))) throw new HttpError(404, 'teacher not found');
@@ -1168,7 +1279,8 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       const pub = (s) => ({ ...pubBase(s), today: dailyGoal(s, { now: clock(), tz }) });
 
       if (method === 'GET' && path === '/api/state') {
-        return send(res, 200, { student: pub(student), catalog: CATALOG, assignments: await liveAssignments(student) });
+        const { familyLinks, selfDelete } = await allowForStudent(student);
+        return send(res, 200, { student: pub(student), catalog: CATALOG, assignments: await liveAssignments(student), allow: { familyLinks, selfDelete } });
       }
 
       if (method === 'POST' && path === '/api/event') {
@@ -1303,6 +1415,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       // A student (or their grown-up) deletes their own data from the app. Apple requires this
       // for apps where people create an account. The nickname must be typed to confirm.
       if (method === 'DELETE' && path === '/api/me') {
+        if (!(await allowForStudent(student)).selfDelete) throw new HttpError(403, 'your school deletes student data through your teacher. Ask your teacher, or a grown-up can ask the school');
         const body = await readJson(req);
         const typed = typeof body.confirm === 'string' ? body.confirm.trim().toLowerCase() : '';
         if (!typed || typed !== String(student.nickname || '').trim().toLowerCase()) throw new HttpError(400, 'type your nickname to confirm');
@@ -1312,6 +1425,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       }
 
       if (method === 'POST' && path === '/api/progress-link') {
+        if (!(await allowForStudent(student)).familyLinks) throw new HttpError(403, 'your school has turned off family progress links');
         const key = randomBytes(24).toString('base64url');
         await store.setKey(student.id, 'progress', sha256('progress:' + key));
         await store.addEvent(student.id, 'progress_link_new');
@@ -1440,8 +1554,10 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
 
 // Run directly: node src/server.js
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
-  const { server, store, runRetention } = createApp();
+  const { server, store, lti, runRetention } = createApp();
   await store.init({ migrate: process.env.AUTO_MIGRATE !== '0' });
+  // rows saved before Brightspace IDs were protected are rewritten before anyone launches
+  await lti.upgradeStoredIds().catch((err) => console.error('LTI ID upgrade failed', err.message));
   // the retention schedule runs once at start and then every day
   const prune = () => runRetention().then((r) => console.log('retention', JSON.stringify(r))).catch((err) => console.error('retention failed', err.message));
   prune();

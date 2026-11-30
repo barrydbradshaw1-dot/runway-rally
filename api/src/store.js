@@ -11,8 +11,9 @@ export class MemoryStore {
     this.events = [];
     this.classes = new Map();
     this.keys = new Map(); // `${kind}:${hash}` -> studentId (recovery codes, family progress links)
-    this.teachers = new Map(); // id -> { id, name, keyHash, email, updatesOff, createdAt }
+    this.teachers = new Map(); // id -> { id, name, keyHash, email, updatesOff, createdAt, districtId }
     this.teacherRequests = new Map(); // id -> sign-up or new-key request (see teacher-signup.js)
+    this.districts = new Map(); // id -> { id, name, createdAt, ...settings }
     this.audit = [];
     this.updatedAt = new Map(); // studentId -> ms of the last save (for the inactivity rule)
     this.taskAt = new Map(); // taskId -> ms the task was created
@@ -41,6 +42,20 @@ export class MemoryStore {
   async getClass(code) {
     const c = this.classes.get(code);
     return c ? structuredClone(c) : null;
+  }
+  // replaces a class's data as a whole (fields left out are removed)
+  async replaceClass(code, data) {
+    if (!this.classes.has(code)) return null;
+    const c = { ...structuredClone(data), code };
+    this.classes.set(code, c);
+    return structuredClone(c);
+  }
+  async listLtiStudents() {
+    return [...this.students.values()].filter((s) => s.lti).map((s) => structuredClone(s));
+  }
+  // saves a student without counting it as play (the inactivity clock is left alone)
+  async rewriteStudent(student) {
+    if (this.students.has(student.id)) this.students.set(student.id, structuredClone(student));
   }
   async createStudent(student, tokenHash) {
     this.students.set(student.id, structuredClone(student));
@@ -101,7 +116,7 @@ export class MemoryStore {
     return t ? this.#teacherOut(t) : null;
   }
   #teacherOut(t) {
-    return { id: t.id, name: t.name, email: t.email ?? null, updatesOff: t.updatesOff === true, maxClasses: t.maxClasses ?? null, maxStudents: t.maxStudents ?? null };
+    return { id: t.id, name: t.name, email: t.email ?? null, updatesOff: t.updatesOff === true, maxClasses: t.maxClasses ?? null, maxStudents: t.maxStudents ?? null, districtId: t.districtId ?? null };
   }
   async getTeacherByEmail(emailKey) {
     for (const t of this.teachers.values()) if (t.email && t.email.toLowerCase() === emailKey) return this.#teacherOut(t);
@@ -154,6 +169,49 @@ export class MemoryStore {
     for (const [id, r] of this.teacherRequests) if (Date.parse(r.createdAt) < before.getTime()) this.teacherRequests.delete(id), n++;
     return n;
   }
+  async setTeacherDistrict(id, districtId) {
+    const t = this.teachers.get(id);
+    if (!t) return false;
+    t.districtId = districtId;
+    return true;
+  }
+
+  // ----- districts -----
+  async createDistrict(d) {
+    this.districts.set(d.id, { ...structuredClone(d), createdAt: new Date().toISOString() });
+  }
+  async getDistrict(id) {
+    const d = this.districts.get(id);
+    return d ? structuredClone(d) : null;
+  }
+  async updateDistrict(id, patch) {
+    const d = this.districts.get(id);
+    if (!d) return null;
+    Object.assign(d, structuredClone(patch));
+    return structuredClone(d);
+  }
+  async listDistricts() {
+    return [...this.districts.values()].map((d) => {
+      const codes = [...this.classes.values()].filter((c) => c.districtId === d.id).map((c) => c.code);
+      const students = [...this.students.values()].filter((s) => codes.includes(s.classCode)).length;
+      return { ...structuredClone(d), classes: codes.length, students };
+    });
+  }
+  // deletes every class tagged with the district, and all their students; the district itself stays
+  async deleteDistrictData(id) {
+    let classes = 0;
+    let students = 0;
+    for (const c of [...this.classes.values()]) {
+      if (c.districtId === id) (students += await this.deleteClass(c.code)), classes++;
+    }
+    return { classes, students };
+  }
+  async deleteDistrict(id) {
+    if (!this.districts.delete(id)) return false;
+    for (const c of this.classes.values()) if (c.districtId === id) delete c.districtId;
+    for (const t of this.teachers.values()) if (t.districtId === id) t.districtId = null;
+    return true;
+  }
   async listTeachers() {
     return [...this.teachers.values()].map((t) => {
       const mine = [...this.classes.values()].filter((c) => c.teacherId === t.id).map((c) => c.code);
@@ -185,9 +243,9 @@ export class MemoryStore {
     this.classes.set(code, c);
     return structuredClone(c);
   }
-  async listClasses({ teacherId = null, includeUnregistered = false } = {}) {
+  async listClasses({ teacherId = null, districtId = null, includeUnregistered = false } = {}) {
     const count = (code) => [...this.students.values()].filter((s) => s.classCode === code).length;
-    const out = [...this.classes.values()].filter((c) => !teacherId || c.teacherId === teacherId).map((c) => ({ ...structuredClone(c), students: count(c.code) }));
+    const out = [...this.classes.values()].filter((c) => (!teacherId || c.teacherId === teacherId) && (!districtId || c.districtId === districtId)).map((c) => ({ ...structuredClone(c), students: count(c.code) }));
     if (includeUnregistered) {
       const extra = new Set([...this.students.values()].map((s) => s.classCode).filter((code) => !this.classes.has(code)));
       for (const code of extra) out.push({ code, kind: 'unregistered', students: count(code) });
@@ -259,7 +317,7 @@ export class MemoryStore {
   async close() {}
 }
 
-const TEACHER_COLS = 'id, name, email, updates_off AS "updatesOff", max_classes AS "maxClasses", max_students AS "maxStudents"';
+const TEACHER_COLS = 'id, name, email, updates_off AS "updatesOff", max_classes AS "maxClasses", max_students AS "maxStudents", district_id AS "districtId"';
 
 export class PgStore {
   constructor(connectionString) {
@@ -341,6 +399,17 @@ export class PgStore {
   async getClass(code) {
     const r = await this.pool.query('SELECT data FROM classes WHERE code = $1', [code]);
     return r.rows[0]?.data ?? null;
+  }
+  async replaceClass(code, data) {
+    const r = await this.pool.query('UPDATE classes SET data = $2, updated_at = now() WHERE code = $1 RETURNING data', [code, { ...data, code }]);
+    return r.rows[0]?.data ?? null;
+  }
+  async listLtiStudents() {
+    const r = await this.pool.query("SELECT data FROM students WHERE data ? 'lti' AND data->'lti' <> 'null'::jsonb");
+    return r.rows.map((x) => x.data);
+  }
+  async rewriteStudent(student) {
+    await this.pool.query('UPDATE students SET data = $2 WHERE id = $1', [student.id, student]);
   }
   async saveStudent(student) {
     await this.pool.query('UPDATE students SET data = $2, updated_at = now() WHERE id = $1', [student.id, student]);
@@ -451,7 +520,7 @@ export class PgStore {
   }
   async listTeachers() {
     const r = await this.pool.query(
-      `SELECT t.id, t.name, t.email, t.updates_off AS "updatesOff", t.max_classes AS "maxClasses", t.max_students AS "maxStudents", t.created_at AS "createdAt",
+      `SELECT t.id, t.name, t.email, t.updates_off AS "updatesOff", t.max_classes AS "maxClasses", t.max_students AS "maxStudents", t.district_id AS "districtId", t.created_at AS "createdAt",
               (SELECT count(*)::int FROM classes c WHERE c.data->>'teacherId' = t.id::text) AS classes,
               (SELECT count(*)::int FROM students s JOIN classes c ON c.code = s.class_code WHERE c.data->>'teacherId' = t.id::text) AS students
        FROM teachers t ORDER BY t.created_at`,
@@ -466,6 +535,51 @@ export class PgStore {
     const r = await this.pool.query('UPDATE teachers SET key_hash = $2 WHERE id = $1', [id, keyHash]);
     return r.rowCount > 0;
   }
+  async setTeacherDistrict(id, districtId) {
+    const r = await this.pool.query('UPDATE teachers SET district_id = $2 WHERE id = $1', [id, districtId]);
+    return r.rowCount > 0;
+  }
+
+  // ----- districts -----
+  async createDistrict({ id, name, ...settings }) {
+    await this.pool.query('INSERT INTO districts (id, name, data) VALUES ($1,$2,$3)', [id, name, settings]);
+  }
+  #districtOut(row) {
+    return row ? { ...row.data, id: row.id, name: row.name, createdAt: row.created_at?.toISOString?.() ?? row.created_at } : null;
+  }
+  async getDistrict(id) {
+    const r = await this.pool.query('SELECT id, name, data, created_at FROM districts WHERE id = $1', [id]);
+    return this.#districtOut(r.rows[0]);
+  }
+  async updateDistrict(id, { name, ...settings }) {
+    const r = await this.pool.query(
+      'UPDATE districts SET name = COALESCE($2, name), data = data || $3 WHERE id = $1 RETURNING id, name, data, created_at',
+      [id, name ?? null, settings],
+    );
+    return this.#districtOut(r.rows[0]);
+  }
+  async listDistricts() {
+    const r = await this.pool.query(
+      `SELECT d.id, d.name, d.data, d.created_at,
+              (SELECT count(*)::int FROM classes c WHERE c.data->>'districtId' = d.id::text) AS classes,
+              (SELECT count(*)::int FROM students s JOIN classes c ON c.code = s.class_code WHERE c.data->>'districtId' = d.id::text) AS students
+       FROM districts d ORDER BY d.name`,
+    );
+    return r.rows.map((x) => ({ ...this.#districtOut(x), classes: x.classes, students: x.students }));
+  }
+  async deleteDistrictData(id) {
+    const r = await this.pool.query("SELECT code FROM classes WHERE data->>'districtId' = $1", [id]);
+    let students = 0;
+    for (const { code } of r.rows) students += await this.deleteClass(code);
+    return { classes: r.rows.length, students };
+  }
+  async deleteDistrict(id) {
+    const r = await this.pool.query('DELETE FROM districts WHERE id = $1', [id]);
+    if (!r.rowCount) return false;
+    await this.pool.query("UPDATE classes SET data = data - 'districtId', updated_at = now() WHERE data->>'districtId' = $1", [id]);
+    await this.pool.query('UPDATE teachers SET district_id = NULL WHERE district_id = $1', [id]);
+    return true;
+  }
   async deleteTeacher(id) {
     const r = await this.pool.query('DELETE FROM teachers WHERE id = $1', [id]);
     if (!r.rowCount) return false;
@@ -476,11 +590,12 @@ export class PgStore {
     const r = await this.pool.query('INSERT INTO classes (code, data) VALUES ($1,$2) ON CONFLICT (code) DO NOTHING RETURNING data', [code, { code, ...data }]);
     return r.rows[0]?.data ?? null;
   }
-  async listClasses({ teacherId = null, includeUnregistered = false } = {}) {
+  async listClasses({ teacherId = null, districtId = null, includeUnregistered = false } = {}) {
     const r = await this.pool.query(
       `SELECT c.data, (SELECT count(*)::int FROM students s WHERE s.class_code = c.code) AS n
-       FROM classes c WHERE $1::text IS NULL OR c.data->>'teacherId' = $1 ORDER BY c.updated_at DESC`,
-      [teacherId],
+       FROM classes c WHERE ($1::text IS NULL OR c.data->>'teacherId' = $1) AND ($2::text IS NULL OR c.data->>'districtId' = $2)
+       ORDER BY c.updated_at DESC`,
+      [teacherId, districtId],
     );
     const out = r.rows.map((x) => ({ ...x.data, students: x.n }));
     if (includeUnregistered) {
