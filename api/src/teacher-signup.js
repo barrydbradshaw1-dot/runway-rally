@@ -16,6 +16,10 @@ const num = (v, def, min = 0) => {
   return Number.isFinite(n) && n >= min ? n : def;
 };
 
+// Where people write for help. One value for the whole site: the pages, the emails and the support form.
+// The pages are written with this default; the server swaps in SUPPORT_EMAIL when it's set to another.
+export const DEFAULT_SUPPORT_EMAIL = 'support@runwayrallymath.com';
+
 export function emailConfig(env = process.env) {
   const provider = (env.EMAIL_PROVIDER || (env.RESEND_API_KEY ? 'resend' : '')).trim().toLowerCase();
   const from = (env.EMAIL_FROM || '').trim();
@@ -24,11 +28,14 @@ export function emailConfig(env = process.env) {
   const usable = (provider === 'resend' && Boolean(env.RESEND_API_KEY) && Boolean(from)) || (provider === 'log' && !production);
   const domain = (env.DOMAIN || '').trim();
   const publicUrl = (env.PUBLIC_URL || (domain ? `https://${domain}` : 'http://localhost:3000')).replace(/\/+$/, '');
+  const supportEmail = cleanEmail(env.SUPPORT_EMAIL || '') || DEFAULT_SUPPORT_EMAIL;
   return {
     provider: usable ? provider : 'off',
+    supportEmail,
     apiKey: env.RESEND_API_KEY || '',
     from: from || 'Runway Rally <no-reply@localhost>',
-    replyTo: (env.EMAIL_REPLY_TO || '').trim() || null,
+    // replies to our emails go to support unless EMAIL_REPLY_TO says otherwise
+    replyTo: (env.EMAIL_REPLY_TO || '').trim() || supportEmail,
     ownerEmail: (env.OWNER_EMAIL || '').trim() || null,
     businessAddress: (env.BUSINESS_ADDRESS || '').trim() || null,
     publicUrl,
@@ -47,6 +54,8 @@ export function emailConfig(env = process.env) {
     linkHours: num(env.TEACHER_LINK_HOURS, 24, 1),
     requestKeepDays: num(env.TEACHER_REQUEST_KEEP_DAYS, 90),
     sendGapMs: num(env.EMAIL_SEND_GAP_MS, 600),
+    // most support form messages a day for the whole server, so the form can't be used to flood the inbox
+    supportDailyLimit: num(env.SUPPORT_DAILY_LIMIT, 100),
   };
 }
 
@@ -109,10 +118,12 @@ export function readUnsubToken(secret, token) {
 // ----- sending -----
 export class MailError extends Error {}
 
-// Returns send(message) or null when email is off. message: { to, subject, text, headers? }
+// Returns send(message) or null when email is off. message: { to, subject, text, headers?, replyTo? }
+// replyTo on a message replaces the usual reply-to (the support form uses the sender's address).
 export function makeMailer(config, { fetchImpl = globalThis.fetch, log = console.log } = {}) {
   if (config.provider === 'resend') {
-    return async ({ to, subject, text, headers }) => {
+    return async ({ to, subject, text, headers, replyTo }) => {
+      const reply = replyTo || config.replyTo;
       const res = await fetchImpl('https://api.resend.com/emails', {
         method: 'POST',
         headers: { authorization: `Bearer ${config.apiKey}`, 'content-type': 'application/json' },
@@ -122,7 +133,7 @@ export function makeMailer(config, { fetchImpl = globalThis.fetch, log = console
           subject,
           text,
           html: toHtml(text),
-          ...(config.replyTo ? { reply_to: config.replyTo } : {}),
+          ...(reply ? { reply_to: reply } : {}),
           ...(headers ? { headers } : {}),
         }),
       });
@@ -178,7 +189,7 @@ export const emails = {
         `Keep it private, like a password. It is shown only in this email.\n\n` +
         `Getting started:\n1. Go to ${admin} and paste your key.\n2. Under "Create a class", give your class a name, like Period 3 Math, and confirm your school has approved Runway Rally.\n3. Share the class code it shows. Students go to ${c.publicUrl}, type the code and make up a nickname. No student emails or real names are needed.` +
         caps +
-        `\n\nLost your key? Ask for a new one at ${c.publicUrl}/teachers/#lost\nPrivacy policy: ${c.publicUrl}/privacy/\n\n${SIGN}${footer(c)}`,
+        `\n\nLost your key? Ask for a new one at ${c.publicUrl}/teachers/#lost\nQuestions? Reply to this email or see ${c.publicUrl}/support/\nPrivacy policy: ${c.publicUrl}/privacy/\n\n${SIGN}${footer(c)}`,
     };
   },
   review(c, { name }) {
@@ -217,6 +228,14 @@ export const emails = {
       text: `A teacher request needs your OK.\n\nName: ${name}\nSchool: ${school}\nEmail: ${email} (${why})\n\nApprove or turn it down in the console: ${c.publicUrl}/admin/`,
     };
   },
+  // A message from the support form, to SUPPORT_EMAIL. Replying answers the sender (reply-to is set to them).
+  support(c, { name, email, role, message }) {
+    const who = SUPPORT_ROLES[role] || 'Other';
+    return {
+      subject: `Runway Rally support: ${who}, ${name}`.slice(0, 150),
+      text: `A message from the support form at ${c.publicUrl}/support/\n\nFrom: ${name} <${email}>\nThey are: ${who}\n\n${message}\n\nReply to this email to answer them. The form keeps no copy of this message.`,
+    };
+  },
   // An update the owner writes. {name} becomes the teacher's name.
   update(c, { subject, body, name, unsubscribeUrl }) {
     const text = String(body).replace(/\{name\}/g, name || 'there');
@@ -233,8 +252,11 @@ export const emails = {
 
 export const GRADES = ['5', '6', '7', '8', 'Other'];
 
-export const UNKNOWN_SCHOOL_MESSAGE =
-  "we don't recognize that school email domain yet. Please email support@nexusdataengineering.com from your school address and we'll add your district";
+// Who is writing to support, as the form offers it.
+export const SUPPORT_ROLES = { teacher: 'Teacher', parent: 'Parent or family', school: 'School or district staff', other: 'Other' };
+
+export const unknownSchoolMessage = (c) =>
+  `we don't recognize that school email domain yet. Please email ${c.supportEmail} from your school address and we'll add your district`;
 
 export const PERSONAL_EMAIL_MESSAGE =
   "please use your school email address. Free teacher keys go to school addresses only, not Gmail or other personal email";

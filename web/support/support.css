@@ -1,0 +1,8 @@
+#support form { display: grid; gap: 12px; }
+#support input[type="email"], #support select, #support textarea { font: inherit; border-radius: 14px; border: 2px solid #d8d0f5; padding: 10px 12px; background: #fff; width: 100%; box-sizing: border-box; }
+#support input[type="email"], #support select { min-height: 48px; padding-top: 0; padding-bottom: 0; }
+#support input[type="text"] { width: 100%; }
+#support textarea { min-height: 160px; resize: vertical; }
+#support .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+#support .done { background: #e9fbf2; border: 2px solid #b8ecd3; border-radius: 14px; padding: 12px 14px; }
+#support .warn { background: #fff7e0; border: 2px solid #f3dd9c; border-radius: 14px; padding: 10px 14px; margin: 0; }
