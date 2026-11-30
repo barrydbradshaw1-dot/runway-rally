@@ -92,11 +92,29 @@ export class MemoryStore {
     this.teachers.set(t.id, { ...t, createdAt: new Date().toISOString() });
   }
   async getTeacherByKeyHash(keyHash) {
-    for (const t of this.teachers.values()) if (t.keyHash === keyHash) return { id: t.id, name: t.name };
+    for (const t of this.teachers.values()) if (t.keyHash === keyHash) return this.#teacherOut(t);
     return null;
   }
+  async getTeacher(id) {
+    const t = this.teachers.get(id);
+    return t ? this.#teacherOut(t) : null;
+  }
+  #teacherOut(t) {
+    return { id: t.id, name: t.name, maxClasses: t.maxClasses ?? null, maxStudents: t.maxStudents ?? null };
+  }
   async listTeachers() {
-    return [...this.teachers.values()].map((t) => ({ id: t.id, name: t.name, createdAt: t.createdAt, classes: [...this.classes.values()].filter((c) => c.teacherId === t.id).length }));
+    return [...this.teachers.values()].map((t) => {
+      const mine = [...this.classes.values()].filter((c) => c.teacherId === t.id).map((c) => c.code);
+      const students = [...this.students.values()].filter((s) => mine.includes(s.classCode)).length;
+      return { ...this.#teacherOut(t), createdAt: t.createdAt, classes: mine.length, students };
+    });
+  }
+  async setTeacherLimits(id, { maxClasses, maxStudents }) {
+    const t = this.teachers.get(id);
+    if (!t) return false;
+    t.maxClasses = maxClasses;
+    t.maxStudents = maxStudents;
+    return true;
   }
   async setTeacherKey(id, keyHash) {
     const t = this.teachers.get(id);
@@ -310,16 +328,25 @@ export class PgStore {
     await this.pool.query('INSERT INTO teachers (id, name, key_hash) VALUES ($1,$2,$3)', [id, name, keyHash]);
   }
   async getTeacherByKeyHash(keyHash) {
-    const r = await this.pool.query('SELECT id, name FROM teachers WHERE key_hash = $1', [keyHash]);
+    const r = await this.pool.query('SELECT id, name, max_classes AS "maxClasses", max_students AS "maxStudents" FROM teachers WHERE key_hash = $1', [keyHash]);
+    return r.rows[0] ?? null;
+  }
+  async getTeacher(id) {
+    const r = await this.pool.query('SELECT id, name, max_classes AS "maxClasses", max_students AS "maxStudents" FROM teachers WHERE id = $1', [id]);
     return r.rows[0] ?? null;
   }
   async listTeachers() {
     const r = await this.pool.query(
-      `SELECT t.id, t.name, t.created_at AS "createdAt",
-              (SELECT count(*)::int FROM classes c WHERE c.data->>'teacherId' = t.id::text) AS classes
+      `SELECT t.id, t.name, t.max_classes AS "maxClasses", t.max_students AS "maxStudents", t.created_at AS "createdAt",
+              (SELECT count(*)::int FROM classes c WHERE c.data->>'teacherId' = t.id::text) AS classes,
+              (SELECT count(*)::int FROM students s JOIN classes c ON c.code = s.class_code WHERE c.data->>'teacherId' = t.id::text) AS students
        FROM teachers t ORDER BY t.created_at`,
     );
     return r.rows;
+  }
+  async setTeacherLimits(id, { maxClasses, maxStudents }) {
+    const r = await this.pool.query('UPDATE teachers SET max_classes = $2, max_students = $3 WHERE id = $1', [id, maxClasses, maxStudents]);
+    return r.rowCount > 0;
   }
   async setTeacherKey(id, keyHash) {
     const r = await this.pool.query('UPDATE teachers SET key_hash = $2 WHERE id = $1', [id, keyHash]);
