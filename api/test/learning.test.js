@@ -544,3 +544,19 @@ test('repair is one step: after a repair commission the stuck skill is tried aga
   const second = startCommission(s, { rng, now: T0 + DAY });
   assert.equal(second.repair, false, 'no second repair while she has not missed the stuck skill again');
 });
+
+test('stuck on a foundation skill: one break on a skill she is doing better on, then back to it', () => {
+  const rng = mulberry32(5);
+  const s = fresh();
+  s.mastery.int_add = 0.1;
+  s.mastery.mult_facts = 0.6; // her best open skill
+  s.wrongStreak.int_add = 3; // int_add has no prerequisite to repair
+  startCommission(s, { rng, now: T0 });
+  assert.notEqual(s.commission.skill, 'int_add', 'does not serve the same misses again straight away');
+  assert.equal(s.commission.repair, false);
+  assert.equal(s.wrongStreak.int_add, 0, 'the stuck skill is free to come back');
+  s.commission = null;
+  let back = false;
+  for (let i = 0; i < 8 && !back; i++) { startCommission(s, { rng, now: T0 + (i + 1) * DAY }); back = s.commission.skill === 'int_add'; s.commission = null; }
+  assert.ok(back, 'and it does come back');
+});

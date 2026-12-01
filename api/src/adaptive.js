@@ -117,7 +117,17 @@ export function pickSkill(student, rng) {
   const stuck = SKILL_IDS.find((s) => (wrongStreak[s] || 0) >= 3 && isUnlocked(s, mastery));
   if (stuck) {
     const pre = weakestPrereq(stuck, mastery);
-    return { skill: pre || stuck, repair: Boolean(pre), stuck };
+    if (pre) return { skill: pre, repair: true, stuck };
+    // A foundation skill has nothing earlier to repair, and serving it again at once repeats the same
+    // misses. Take a break on the open skill she is doing best on (a win), then come back to it.
+    const others = unlockedSkills(mastery).filter((s) => s !== stuck);
+    const winnable = others.filter((s) => mastery[s] < 0.85);
+    const pickFrom = winnable.length ? winnable : others;
+    if (pickFrom.length) {
+      const best = pickFrom.slice().sort((a, b) => mastery[b] - mastery[a])[0];
+      return { skill: best, repair: false, stuck, rest: true };
+    }
+    return { skill: stuck, repair: false, stuck };
   }
   const open = unlockedSkills(mastery);
   const learning = open.filter((s) => mastery[s] < 0.85);

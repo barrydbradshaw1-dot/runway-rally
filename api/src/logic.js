@@ -161,7 +161,7 @@ export function startCommission(student, { theme, rng, now = Date.now(), es = fa
   if (theme) recordInterest(student.interest, themeToArea(theme), 2); // an explicit choice is a strong signal
   const chosenTheme = theme || chooseTheme(student.interest, rng);
   // a review that is due can lead the commission when nothing is stuck
-  let { skill, repair, stuck } = pickSkill(student, rng);
+  let { skill, repair, stuck, rest } = pickSkill(student, rng);
   const due = dueReviews(student, now);
   if (!repair && due.length && rng() < 0.3) skill = due[0];
   student.commission = {
@@ -180,6 +180,8 @@ export function startCommission(student, { theme, rng, now = Date.now(), es = fa
     // The stuck skill gets a fresh start too. Otherwise it stays "stuck" and every later commission
     // repairs the prerequisite again, never coming back to it (mid-commission repair already does this).
     if (stuck) student.wrongStreak[stuck] = 0;
+  } else if (rest && stuck) {
+    student.wrongStreak[stuck] = 0; // one break on an easier win, then the stuck skill comes back
   }
   return { story: storyFor(skill, world), repair, ...(es ? { storyEs: storyForEs(skill, world) } : {}) };
 }
