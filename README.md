@@ -1,6 +1,6 @@
 # Runway Rally (starter)
 
-A mobile-first math game for girls 13 to 16: solve math commissions, earn fashion pieces that go straight onto your designer.
+A mobile-first math game for students: solve math commissions, earn fashion pieces that go straight onto your designer.
 This is the pilot starter for the design in the Runway Rally Game Design Document.
 
 **What works now**
