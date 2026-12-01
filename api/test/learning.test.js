@@ -527,3 +527,20 @@ test('Pythagorean problems and volumes come out exact', () => {
   assert.ok(Math.abs(cone.answer - (3.14 * r * r * h) / 3) < 1e-9);
   assert.match(diagnose(cone, String(Math.round(314 * r * r * h) / 100)), /one third/);
 });
+
+test('repair is one step: after a repair commission the stuck skill is tried again, not repaired forever', () => {
+  const rng = mulberry32(21);
+  const s = fresh();
+  // unlock int_mult's neighbours so frac_mult is open but its prerequisites are only so-so
+  for (const k of SKILL_IDS) s.mastery[k] = 0.9;
+  s.mastery.frac_mult = 0.3;
+  s.mastery.frac_part = 0.5; // the weakest prerequisite of frac_mult
+  s.wrongStreak.frac_mult = 3; // stuck: three misses in a row
+  const first = startCommission(s, { rng, now: T0 });
+  assert.equal(first.repair, true, 'the first commission repairs a prerequisite');
+  assert.equal(s.commission.skill, 'frac_part');
+  assert.equal(s.wrongStreak.frac_mult, 0, 'the stuck skill gets a fresh start after its repair is offered');
+  s.commission = null;
+  const second = startCommission(s, { rng, now: T0 + DAY });
+  assert.equal(second.repair, false, 'no second repair while she has not missed the stuck skill again');
+});

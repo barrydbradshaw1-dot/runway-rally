@@ -117,7 +117,7 @@ export function pickSkill(student, rng) {
   const stuck = SKILL_IDS.find((s) => (wrongStreak[s] || 0) >= 3 && isUnlocked(s, mastery));
   if (stuck) {
     const pre = weakestPrereq(stuck, mastery);
-    return { skill: pre || stuck, repair: Boolean(pre) };
+    return { skill: pre || stuck, repair: Boolean(pre), stuck };
   }
   const open = unlockedSkills(mastery);
   const learning = open.filter((s) => mastery[s] < 0.85);
