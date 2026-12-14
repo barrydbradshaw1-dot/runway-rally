@@ -117,3 +117,6 @@ details summary { cursor: pointer; color: var(--soft); font-weight: 650; }
 .playtest-run { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .playtest-run .muted { max-width: 32ch; }
 .playtest-run select { font: inherit; min-height: 44px; border-radius: 12px; border: 2px solid #d8d0f5; padding: 0 10px; background: #fff; max-width: 100%; }
+
+.dropzone { border: 2px dashed #d8d0f5; border-radius: 16px; padding: 12px 14px; display: grid; gap: 6px; }
+.dropzone.over, .dropzone:focus-visible { border-color: #6a4cff; background: #f6f3ff; }

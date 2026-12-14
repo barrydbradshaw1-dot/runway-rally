@@ -250,3 +250,22 @@ test('a problem whose skill was not recognised is kept for the teacher to pick',
   assert.match(d.problems[0].flag, /Pick the skill/);
   assert.equal(d.skipped.length, 0);
 });
+
+test('screenshots: PNG is accepted, a near-limit picture fits the request limit, and the reader is told about screen photos', async () => {
+  const png = cleanImage({ image: 'data:image/png;base64,' + Buffer.from('png bytes').toString('base64') });
+  assert.equal(png.mediaType, 'image/png');
+  assert.match(cleanImage({ image: 'data:application/pdf;base64,QUJD' }).error, /JPEG, PNG/);
+  // a 4.9 MB picture (bigger than anything the console sends after shrinking) still fits through the request
+  const big = 'data:image/png;base64,' + Buffer.alloc(4.9 * 1024 * 1024, 7).toString('base64');
+  let seen = 0;
+  const { server, call } = await boot({ env: { ANTHROPIC_API_KEY: 'x' }, readPhoto: async (img) => ((seen = img.data.length), { problems: [], skipped: [], note: '' }) });
+  try {
+    const r = await call('/api/admin/class/ROOM1/homework/read', { method: 'POST', body: { image: big }, headers: OWNER });
+    assert.equal(r.status, 200);
+    assert.ok(seen > 6_000_000);
+  } finally {
+    server.close();
+  }
+  assert.match(READ_INSTRUCTIONS, /screenshot/);
+  assert.match(READ_INSTRUCTIONS, /expression with a letter/);
+});
