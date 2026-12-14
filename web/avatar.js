@@ -662,15 +662,31 @@ function nose(kind, sk, out) {
   }
 }
 
+// Every designer smiles: the lip shape the student picked keeps its size, the corners lift and
+// the lips part a little over a row of teeth, with a soft crease at each corner.
 function lips(kind, colorId, sk, out) {
-  const [w, hu, hl, bow] = { full: [10, 4.5, 6.5, 1.2], thin: [9, 1.8, 2.6, 0.6], wide: [12.5, 3, 4.5, 1], heart: [8.5, 4.2, 5, 2.4], small: [6.5, 2.6, 3.6, 0.8] }[kind] || [9, 3, 4.5, 1];
+  const [w, hu, hl, bow, open] = { full: [10, 4.5, 5.5, 1.2, 3.4], thin: [9.5, 1.8, 2.4, 0.6, 2.6], wide: [12.5, 3, 4, 1, 3.4], heart: [8.5, 4.2, 4.5, 2.4, 3], small: [7, 2.6, 3.2, 0.8, 2.4] }[kind] || [9.5, 3, 4, 1, 3];
   const lc = pick('lipColor', colorId);
   const color = lc.hex && lc.hex !== 'gloss' ? lc.hex : sk.lip;
-  const y = 127;
-  out.push(el('path', { d: `M${100 - w} ${y} Q${100 - w * 0.5} ${y - hu - 1} ${100 - w * 0.18} ${y - hu} Q100 ${y - hu + bow} ${100 + w * 0.18} ${y - hu} Q${100 + w * 0.5} ${y - hu - 1} ${100 + w} ${y} Q100 ${y + 1} ${100 - w} ${y} Z`, fill: color }));
-  out.push(el('path', { d: `M${100 - w} ${y} Q100 ${y + hl * 2} ${100 + w} ${y} Q100 ${y + 1.2} ${100 - w} ${y} Z`, fill: mix(color, '#ffffff', 0.12) }));
-  out.push(el('path', { d: `M${100 - w} ${y} Q100 ${y + 1.5} ${100 + w} ${y}`, fill: 'none', stroke: mix(color, '#000000', 0.45), 'stroke-width': 1.2, 'stroke-linecap': 'round' }));
-  out.push(el('ellipse', { cx: 102, cy: y + hl * 0.55, rx: w * 0.3, ry: 1, fill: '#ffffff', opacity: lc.hex === 'gloss' ? 0.75 : 0.3 }));
+  const line = mix(color, '#000000', 0.45);
+  const y = 126;
+  const lift = w * 0.32; // how far the corners rise
+  const cy = y - lift; // corner height
+  const xl = 100 - w, xr = 100 + w;
+  // A quadratic through both corners whose middle sits at mid: its control point is 2*mid - cy.
+  const arc = (mid) => 2 * mid - cy;
+  // Upper lip: cupid's bow on top, its lower edge curving down into the smile.
+  out.push(el('path', { d: `M${xl} ${cy} Q${100 - w * 0.5} ${y - hu - 1} ${100 - w * 0.18} ${y - hu} Q100 ${y - hu + bow} ${100 + w * 0.18} ${y - hu} Q${100 + w * 0.5} ${y - hu - 1} ${xr} ${cy} Q100 ${arc(y)} ${xl} ${cy} Z`, fill: color }));
+  // Teeth in the opening.
+  out.push(el('path', { d: `M${xl} ${cy} Q100 ${arc(y)} ${xr} ${cy} Q100 ${arc(y + open)} ${xl} ${cy} Z`, fill: '#fffdf7', stroke: line, 'stroke-width': 0.9, 'stroke-linejoin': 'round' }));
+  // Lower lip.
+  out.push(el('path', { d: `M${xl} ${cy} Q100 ${arc(y + open)} ${xr} ${cy} Q100 ${arc(y + open + hl)} ${xl} ${cy} Z`, fill: mix(color, '#ffffff', 0.12) }));
+  // Smile creases at the corners.
+  for (const m of [-1, 1]) {
+    const x = 100 + m * (w + 1.2);
+    out.push(el('path', { d: `M${x} ${cy - 1.6} Q${x + m * 1.4} ${cy} ${x} ${cy + 1.6}`, fill: 'none', stroke: sk.shade, 'stroke-width': 1.1, 'stroke-linecap': 'round', opacity: 0.8 }));
+  }
+  out.push(el('ellipse', { cx: 102, cy: y + open + hl * 0.5, rx: w * 0.3, ry: 0.9, fill: '#ffffff', opacity: lc.hex === 'gloss' ? 0.75 : 0.3 }));
 }
 
 function glasses(kind, out) {

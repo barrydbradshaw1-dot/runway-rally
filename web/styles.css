@@ -352,6 +352,9 @@ body.playtest #app { padding-top: 112px; }
   padding: 6px 12px; font: inherit; font-size: 14px; min-height: 0; cursor: pointer; box-shadow: none;
 }
 .playtest-bar .pt-btn:hover { background: #ffffff38; }
+.playtest-bar .pt-btn:disabled { opacity: 0.5; cursor: default; }
+.playtest-bar .pt-speed { align-self: center; font-size: 0.85em; min-width: 9ch; text-align: center; }
+.playtest-bar .pt-sound.pt-attn { background: var(--gold); color: #1f1a3a; border-color: var(--gold); }
 .playtest-bar .pt-more { background: var(--gold); color: #1f1a3a; border-color: var(--gold); }
 .bot-tap { outline: 4px solid var(--gold) !important; outline-offset: 3px; transform: scale(0.96); transition: transform 0.15s; }
 @media (prefers-reduced-motion: reduce) { .bot-tap { transform: none; } }

@@ -155,7 +155,9 @@ export const assignmentBrief = (a) => ({ id: a.id, title: a.title, count: a.prob
 // ---------- reading a photo ----------
 const SKILL_LIST = SKILL_IDS.map((id) => `${id}: ${SKILLS[id].name} (grade ${SKILLS[id].grade})`).join('\n');
 
-export const READ_INSTRUCTIONS = `You read a photo of a blank math assignment for students in grades 6 to 8 (including grade 3 to 5 foundation skills for catch-up), so a teacher can turn it into practice in a math game. The teacher will check everything you return before students see it.
+export const READ_INSTRUCTIONS = `You read a picture of a blank math assignment for students in grades 6 to 8 (including grade 3 to 5 foundation skills for catch-up), so a teacher can turn it into practice in a math game. The teacher will check everything you return before students see it.
+
+The picture may be a phone photo of paper, a photo of a computer screen taken at an angle (with glare, lines or stripes across it), or a screenshot. Read the printed problems through any of that. When a sign, exponent or digit is hard to make out, mark the problem unsure rather than guess.
 
 Return only problems whose answer is a single number: a whole number, a decimal, or a fraction. For each one:
 - prompt: the problem as plain text a student can read on a phone. Keep every number exactly as printed. Write fractions with / and powers with ^. If the problem needs a picture or table to make sense, describe what it shows in words; if that is not possible, skip the problem.
@@ -165,7 +167,7 @@ Return only problems whose answer is a single number: a whole number, a decimal,
 - hints: three short steps for a student, in plain words. The third one states the answer.
 - unsure: true when the photo is hard to read, the problem is unclear, or you are not certain of the answer.
 
-List in skipped every problem you left out (one short line of its text) and why: it needs words, a drawing or a graph, has more than one answer, asks to show work, or could not be read.
+List in skipped every problem you left out (one short line of its text) and why: it needs words, a drawing or a graph, has more than one answer, its answer is an expression with a letter in it (like 3x - 2), asks to show work, or could not be read.
 
 Never copy a person's name, signature, student ID, school name or any other personal information. If the page has a student's handwritten work on it, ignore the handwriting and read only the printed problems. If the photo is not a math assignment, return no problems and say so in note.
 

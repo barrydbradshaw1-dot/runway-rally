@@ -911,7 +911,8 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       const token = randomBytes(24).toString('base64url');
       await store.addToken(bot.id, sha256(token));
       await store.addEvent(bot.id, 'session_start', { playtest: true });
-      return send(res, 200, { token, nickname: bot.nickname });
+      const cls = await store.getClass(bot.classCode);
+      return send(res, 200, { token, nickname: bot.nickname, sample: Boolean(cls && isSampleClass(cls)), className: cls ? classOut(cls).name : null });
     }
 
     if (method === 'POST' && path === '/api/session') {
@@ -1495,8 +1496,9 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
 
     // ----- sample class and playtest -----
     //   POST /api/admin/sample-class            { reset? }  the caller's sample class (made if missing)
-    //   POST /api/admin/sample-class/playtest              a new playtest bot, and a one-time link that opens
-    //                                                      the game where it plays by itself (/#playtest=...)
+    //   POST /api/admin/sample-class/playtest  { classCode? }  a new playtest bot, and a one-time link that opens
+    //                                                      the game where it plays by itself (/#playtest=...);
+    //                                                      in the sample class, or one of the caller's own classes
     if (method === 'POST' && (path === '/api/admin/sample-class' || path === '/api/admin/sample-class/playtest')) {
       if (limited('admin:' + clientIp(req), 30)) throw new HttpError(429, 'too many attempts, wait a minute');
       const who = await requireTeacher(req);
@@ -1505,20 +1507,38 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         const { cls, made } = await ensureSampleClass(who, { reset: body.reset === true });
         return send(res, made ? 201 : 200, { class: classOut(cls), made });
       }
-      const { cls } = await ensureSampleClass(who);
-      const kids = (await store.listClass(cls.code)).filter((x) => x.demo === true && String(x.nickname || '').startsWith(PLAYTEST_PREFIX));
+      // { classCode } runs it in one of the caller's own classes (a class they made here); none = the sample class
+      let cls;
+      const wanted = body.classCode === undefined || body.classCode === null || body.classCode === '' ? null : cleanClassCode(String(body.classCode));
+      if (body.classCode && !wanted) throw new HttpError(400, 'bad class code');
+      if (wanted) {
+        if (!(await canManage(who, wanted))) throw new HttpError(403, 'forbidden');
+        cls = await store.getClass(wanted);
+        if (!cls) throw new HttpError(404, 'no such class');
+        const kind = classOut(cls).kind;
+        if (kind !== 'manual' && kind !== 'sample') throw new HttpError(400, 'a playtest can run in the sample class or in a class you made here');
+      } else {
+        ({ cls } = await ensureSampleClass(who));
+      }
+      const sample = isSampleClass(cls);
+      const kids = (await store.listClass(cls.code)).filter((x) => x.demo === true && x.playtest === true && String(x.nickname || '').startsWith(PLAYTEST_PREFIX));
       const numberOf = (x) => Number(/(\d+)$/.exec(x.nickname)?.[1] || 0);
       kids.sort((a, b) => numberOf(a) - numberOf(b));
-      // keep the newest few bots, so a teacher can look at what they did, without the class filling up
-      for (const old of kids.slice(0, Math.max(0, kids.length - (PLAYTEST_KEEP - 1)))) await store.deleteStudent(cls.code, old.id);
+      // keep the newest few bots in the sample class, so a teacher can look at what they did without the class
+      // filling up; a real class keeps only one, so it never crowds the real students
+      const keep = sample ? PLAYTEST_KEEP - 1 : 0;
+      for (const old of kids.slice(0, Math.max(0, kids.length - keep))) await store.deleteStudent(cls.code, old.id);
       const n = kids.length ? numberOf(kids[kids.length - 1]) + 1 : 1;
-      const bot = newDemoStudent({ classCode: cls.code, nickname: `${PLAYTEST_PREFIX} ${n}`, rng, look: false });
+      // ready to play at once: a look, a world and the skills check put off, so the first tap starts a job
+      const bot = newDemoStudent({ classCode: cls.code, nickname: `${PLAYTEST_PREFIX} ${n}`, rng });
       bot.playtest = true;
+      bot.world = cleanWorld(cls.world) || DEFAULT_WORLD;
+      bot.placement = { status: 'skipped', results: {}, misses: {}, asked: 0, taskId: null };
       await store.createStudent(bot, sha256('sample:' + randomBytes(24).toString('base64url')));
       const code = randomBytes(24).toString('base64url');
       playtestLinks.add(code, bot.id);
-      await store.addAudit(actorOf(who), 'playtest_start', { classCode: cls.code, students: 1 });
-      return send(res, 201, { classCode: cls.code, nickname: bot.nickname, url: `/#playtest=${code}` });
+      await store.addAudit(actorOf(who), 'playtest_start', { classCode: cls.code, students: 1, sample });
+      return send(res, 201, { classCode: cls.code, className: classOut(cls).name, sample, nickname: bot.nickname, url: `/#playtest=${code}` });
     }
 
     // ----- one district's schools, for a teacher's school dropdown (public NCES data) -----

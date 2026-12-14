@@ -189,7 +189,11 @@ test('Run playtest: a one-time link signs in a bot in the sample class, and only
     const st = await call('/api/state', { token });
     assert.equal(st.json.student.demo, true);
     assert.equal(st.json.student.classCode, p.json.classCode);
-    assert.equal(st.json.student.lookSet, false, 'the bot designs its own look on screen');
+    // ready to play the moment the tab opens: a look, a world, and the skills check put off
+    assert.equal(st.json.student.lookSet, true);
+    assert.equal(st.json.student.worldPicked, true);
+    assert.equal(st.json.student.placement?.status, 'skipped');
+    assert.equal(claimed.json.sample, true);
 
     // the bot is told the answer and plays a whole commission with it
     const start = await call('/api/commission/start', { method: 'POST', token, body: {} });
@@ -224,6 +228,41 @@ test('Run playtest: a one-time link signs in a bot in the sample class, and only
     assert.ok(!bots.includes('Playtest bot 1'));
   }));
 
+test('Run playtest in one of your own classes: the bot joins next to your students, one at a time', () =>
+  withApp(async ({ call, store }) => {
+    const { T } = await teacher(call);
+    const other = await teacher(call, 'Mr Ray');
+    const real = await call('/api/admin/classes', { method: 'POST', headers: T, body: { name: 'Period 1', agree: true } });
+    const code = real.json.class.code;
+    await call('/api/session', { method: 'POST', body: { classCode: code, nickname: 'Ava' } });
+
+    const p = await call('/api/admin/sample-class/playtest', { method: 'POST', headers: T, body: { classCode: code } });
+    assert.equal(p.status, 201);
+    assert.equal(p.json.classCode, code);
+    assert.equal(p.json.sample, false);
+    const claimed = await call('/api/playtest/claim', { method: 'POST', body: { code: /=(.+)$/.exec(p.json.url)[1] } });
+    assert.equal(claimed.status, 200);
+    assert.equal(claimed.json.sample, false);
+    assert.equal(claimed.json.className, 'Period 1');
+    const st = await call('/api/state', { token: claimed.json.token });
+    assert.equal(st.json.student.classCode, code);
+    const start = await call('/api/commission/start', { method: 'POST', token: claimed.json.token, body: {} });
+    assert.ok(start.json.task.demo?.answer, 'the bot still plays with the answer');
+
+    // a real class keeps one bot: a second run replaces the first, and real students are left alone
+    await call('/api/admin/sample-class/playtest', { method: 'POST', headers: T, body: { classCode: code } });
+    const names = (await call(`/api/admin/class/${code}`, { headers: T })).json.students.map((s) => s.nickname).sort();
+    assert.deepEqual(names, ['Ava', 'Playtest bot 2']);
+    // no sample class was made on the way
+    assert.equal((await call('/api/admin/classes', { headers: T })).json.classes.filter((c) => c.sample).length, 0);
+
+    // only a class you can manage, and only one made here
+    assert.equal((await call('/api/admin/sample-class/playtest', { method: 'POST', headers: other.T, body: { classCode: code } })).status, 403);
+    assert.equal((await call('/api/admin/sample-class/playtest', { method: 'POST', headers: T, body: { classCode: '!!' } })).status, 400);
+    await store.createClass('LTI-ABC123', { kind: 'lti', teacherId: null, contextTitle: 'Math' });
+    assert.equal((await call('/api/admin/sample-class/playtest', { method: 'POST', headers: OWNER, body: { classCode: 'LTI-ABC123' } })).status, 400);
+  }));
+
 test('the playtest tab keeps its sign-in in memory and presses only buttons a student has', async () => {
   const { readFile } = await import('node:fs/promises');
   const web = (f) => readFile(new URL(`../../web/${f}`, import.meta.url), 'utf8');
@@ -238,4 +277,13 @@ test('the playtest tab keeps its sign-in in memory and presses only buttons a st
   assert.ok(app.includes("'data-key': k"), 'number pad keys');
   assert.ok(!/fetch\(|api\(/.test(bot), 'the bot only presses buttons; it calls nothing itself');
   assert.ok((await web('sw.js')).includes("'/playtest.js'"));
+  // the watcher can pause and change the speed both ways
+  for (const label of ["'Pause'", "'Resume'", "'Slower'", "'Faster'", "'Stop'"]) assert.ok(bot.includes(label), label);
+  // browsers keep the tab silent until a real click, so the bar has a Sound button and a real click wakes it
+  assert.ok(bot.includes('Turn on sound') && bot.includes('e.isTrusted') && bot.includes('sound.wake()'));
+  assert.ok(app.includes('wake: () => sounds.wake()'));
+  // the console offers a dropdown: the sample class or one of the teacher's own classes
+  const admin = await web('admin/admin.js');
+  assert.ok(admin.includes('Sample class (made-up students)'));
+  assert.ok(admin.includes("body: classCode ? { classCode } : {}"));
 });

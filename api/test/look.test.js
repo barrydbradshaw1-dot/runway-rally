@@ -119,3 +119,30 @@ test('POST /api/look saves the look with the student and returns it from /api/st
     server.close();
   }
 });
+
+test('every avatar smiles: each lip shape and color draws lifted corners over a row of teeth', async () => {
+  const made = [];
+  globalThis.document = {
+    createElementNS: (ns, tag) => {
+      const e = { tag, attrs: {}, kids: [], setAttribute(k, v) { this.attrs[k] = String(v); }, append(...k) { this.kids.push(...k); }, appendChild(k) { this.kids.push(k); return k; } };
+      made.push(e);
+      return e;
+    },
+    createTextNode: (t) => ({ text: t }),
+  };
+  try {
+    const { drawAvatar } = await import('../../web/avatar.js');
+    for (const lips of CHOICES.lips) for (const lipColor of CHOICES.lipColor) {
+      made.length = 0;
+      drawAvatar({ ...DEFAULT_LOOK, lips: lips.id, lipColor: lipColor.id }, []);
+      const teeth = made.filter((e) => e.attrs.fill === '#fffdf7');
+      assert.equal(teeth.length, 1, `${lips.id} ${lipColor.id}: one row of teeth`);
+      // the teeth's lower edge dips below the corners, so the mouth curves up into a smile
+      const [cornerY, dipY] = teeth[0].attrs.d.match(/^M[\d.]+ ([\d.]+) Q[\d.]+ [\d.]+ [\d.]+ [\d.]+ Q[\d.]+ ([\d.]+)/).slice(1).map(Number);
+      assert.ok(Number.isFinite(cornerY) && Number.isFinite(dipY) && dipY > cornerY + 4, `${lips.id}: corners lift`);
+      for (const e of made) for (const v of Object.values(e.attrs)) assert.doesNotMatch(v, /undefined|NaN/);
+    }
+  } finally {
+    delete globalThis.document;
+  }
+});
