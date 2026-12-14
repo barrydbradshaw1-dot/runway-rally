@@ -2,8 +2,9 @@
 // Everyone who came to play goes straight to the game, as before:
 //   - a teacher's student link (/#class=CODE), a Brightspace or Google sign-in (/#lti=..., /#google=...),
 //     or the welcome page's "I'm a student" button (/#play): any address with a # part
-//   - a student already signed in on this device (a saved sign-in code)
 //   - the phone apps, the app added to a home screen, and the game shown inside another site (Brightspace)
+// A student already signed in on this device sees the welcome page too, with a "Keep playing" button
+// (welcome.js) that opens the game where they left off.
 // A plain script, not a module, so it runs before the page draws anything. It sends nothing anywhere.
 (function () {
   function welcomeFirst(w) {
@@ -16,7 +17,6 @@
       if (w.top !== w.self) return false; // inside Brightspace or another site
       if (w.matchMedia && w.matchMedia('(display-mode: standalone)').matches) return false; // added to a home screen
       if (w.navigator && w.navigator.standalone) return false; // added to an iPhone home screen
-      if (w.localStorage.getItem('rr_token')) return false; // signed in on this device
       return true;
     } catch (e) {
       return false; // when in doubt, the game

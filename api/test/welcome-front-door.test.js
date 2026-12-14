@@ -9,7 +9,8 @@ import { STATES } from '../src/states.js';
 import { standardsFor } from '../src/standards.js';
 
 // The front door: someone who types the main address sees the welcome page; everyone who came to play
-// (class links, Brightspace and Google sign-ins, signed-in students, the phone apps) goes to the game.
+// (class links, Brightspace and Google sign-ins, the phone apps) goes to the game. A student signed in
+// on this device sees the welcome page too, with a "keep playing" button.
 const frontDoor = await readFile(new URL('../../web/front-door.js', import.meta.url), 'utf8');
 
 function visit({ path = '/', hash = '', token = null, framed = false, standalone = false, capacitor = false, appMeta = false, storageBlocked = false, iosStandalone = false } = {}) {
@@ -37,17 +38,21 @@ function visit({ path = '/', hash = '', token = null, framed = false, standalone
   return { went, replaced, leaving: Boolean(win.rrLeaving) };
 }
 
-test('typing the main address opens the welcome page', () => {
+test('typing the main address opens the welcome page, signed in or not', () => {
   for (const path of ['/', '/index.html']) {
-    const v = visit({ path });
-    assert.deepEqual(v.went, ['/welcome/'], path);
-    assert.ok(v.leaving, 'the game does not start');
+    for (const token of [null, 'abcdefghijklmnopqrstuvwxyz']) {
+      const v = visit({ path, token });
+      assert.deepEqual(v.went, ['/welcome/'], path);
+      assert.ok(v.leaving, 'the game does not start');
+    }
   }
+  // storage that throws changes nothing: the welcome page still opens
+  assert.deepEqual(visit({ storageBlocked: true }).went, ['/welcome/']);
 });
 
 test('class links, sign-ins and the student button go straight to the game', () => {
-  for (const hash of ['#class=K7QM-4XPA', '#lti=abcdefghijklmnopqrstuvwxyz', '#google=abcdefghijklmnopqrstuvwxyz', '#play', '#anything']) {
-    const v = visit({ hash });
+  for (const hash of ['#demo=abcdefghijklmnopqrstuvwxyz', '#playtest=abcdefghijklmnopqrstuvwxyz', '#class=K7QM-4XPA', '#lti=abcdefghijklmnopqrstuvwxyz', '#google=abcdefghijklmnopqrstuvwxyz', '#play', '#anything']) {
+    const v = visit({ hash, token: 'abcdefghijklmnopqrstuvwxyz' });
     assert.deepEqual(v.went, [], hash);
     assert.equal(v.leaving, false, hash);
   }
@@ -56,15 +61,13 @@ test('class links, sign-ins and the student button go straight to the game', () 
   assert.deepEqual(visit({ hash: '#class=K7QM-4XPA' }).replaced, []);
 });
 
-test('returning students, phone apps, home screen apps and Brightspace stay in the game', () => {
+test('phone apps, home screen apps and Brightspace stay in the game', () => {
   const cases = {
-    'signed in on this device': { token: 'abcdefghijklmnopqrstuvwxyz' },
     'inside another site': { framed: true },
     'added to a home screen': { standalone: true },
     'added to an iPhone home screen': { iosStandalone: true },
     'phone app': { capacitor: true },
     "phone app's build": { appMeta: true },
-    'storage blocked': { storageBlocked: true },
     'another page': { path: '/progress/' },
   };
   for (const [name, opts] of Object.entries(cases)) assert.deepEqual(visit(opts).went, [], name);

@@ -23,7 +23,10 @@ const prefs = plugin('Preferences');
 
 // A teacher's Run playtest opens /#playtest=CODE. That tab plays a made-up student and keeps
 // everything in memory, so the teacher's own sign-in and settings on this browser stay as they are.
-const playtestCode = /^#playtest=([A-Za-z0-9_-]{20,64})$/.exec(location.hash)?.[1] || '';
+// The welcome page's "Watch a playtest" opens /#demo=CODE: the same, with a made-up student in a demo
+// class that belongs to nobody, and wording for a visitor instead of a teacher (playtest.js).
+const playtestCode = /^#(?:playtest|demo)=([A-Za-z0-9_-]{20,64})$/.exec(location.hash)?.[1] || '';
+globalThis.rrPublicDemo = playtestCode !== '' && location.hash.startsWith('#demo=');
 if (playtestCode) history.replaceState(null, '', location.pathname);
 
 // Inside a Brightspace iframe some browsers block storage, so fall back to memory for that visit.

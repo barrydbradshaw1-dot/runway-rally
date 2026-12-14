@@ -257,8 +257,31 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
   const playtestLinks = createPlaytestLinks({ now: clock, hash: (code) => sha256('playtest:' + code) });
   async function sampleClassOf(who) {
     const mineOnly = who.role === 'teacher' ? { teacherId: who.teacherId } : {};
-    return (await store.listClasses(mineOnly)).find((c) => isSampleClass(c) && (who.role === 'teacher' ? c.teacherId === who.teacherId : !c.teacherId)) || null;
+    return (await store.listClasses(mineOnly)).find((c) => isSampleClass(c) && !c.publicDemo && (who.role === 'teacher' ? c.teacherId === who.teacherId : !c.teacherId)) || null;
   }
+  // The welcome page's "Watch a playtest": its own made-up class that belongs to nobody, never a real one.
+  // Nobody can join it (joinOpen false), and it holds only the newest few playtest bots.
+  const PUBLIC_DEMO_KEEP = 20;
+  const publicDemoOn = env.PUBLIC_PLAYTEST !== '0';
+  let publicDemoCode = null;
+  let publicDemoMaking = null; // two visitors at once still share one class
+  function ensurePublicDemoClass() {
+    publicDemoMaking ||= findOrMakePublicDemoClass().finally(() => (publicDemoMaking = null));
+    return publicDemoMaking;
+  }
+  async function findOrMakePublicDemoClass() {
+    if (publicDemoCode) {
+      const c = await store.getClass(publicDemoCode);
+      if (c && c.publicDemo) return c;
+    }
+    let cls = (await store.listClasses({})).find((c) => isSampleClass(c) && c.publicDemo && !c.teacherId) || null;
+    const data = { kind: 'sample', sample: true, publicDemo: true, name: 'Welcome page playtests (made-up students)', joinOpen: false, createdAt: new Date(clock()).toISOString() };
+    for (let i = 0; i < 5 && !cls; i++) cls = await store.createClass(newClassCode(), data);
+    if (!cls) throw new HttpError(500, 'could not start a playtest, try again');
+    publicDemoCode = cls.code;
+    return cls;
+  }
+  const publicDemoAll = { n: 0, reset: 0 };
   // Makes the caller's sample class if they have none. reset: the made-up students start over.
   async function ensureSampleClass(who, { reset = false } = {}) {
     if (who.role === 'lti') throw new HttpError(403, 'the sample class is for teacher accounts. Open the console with your teacher key to use it');
@@ -795,6 +818,26 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
     //   GET /api/public/coverage                         states, districts, schools and skills covered
     //   GET /api/public/states/GA                        one state's districts and what its classes see
     //   GET /api/public/states/GA/districts/ID/schools   one district's schools
+    //   POST /api/public/playtest                        a made-up student in the welcome page's own demo
+    //                                                    class, and a one-time link where it plays (/#demo=...)
+    if (path === '/api/public/playtest') {
+      if (method !== 'POST') throw new HttpError(405, 'method not allowed');
+      if (!publicDemoOn) throw new HttpError(404, 'playtests from the welcome page are turned off');
+      if (limited('public-playtest:' + clientIp(req), 5, 10 * 60_000)) throw new HttpError(429, 'that is a lot of playtests. Wait a few minutes and try again');
+      const now = clock();
+      if (now > publicDemoAll.reset) Object.assign(publicDemoAll, { n: 0, reset: now + 60_000 });
+      if (++publicDemoAll.n > 30) throw new HttpError(429, 'lots of people are watching playtests right now. Try again in a minute');
+      const cls = await ensurePublicDemoClass();
+      const kids = (await store.listClass(cls.code)).filter((x) => x.demo === true);
+      kids.sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+      for (const old of kids.slice(0, Math.max(0, kids.length - (PUBLIC_DEMO_KEEP - 1)))) await store.deleteStudent(cls.code, old.id);
+      const bot = newDemoStudent({ classCode: cls.code, nickname: 'Demo student', rng, look: false }); // designs its look on screen, like the teacher playtest
+      bot.playtest = true;
+      await store.createStudent(bot, sha256('sample:' + randomBytes(24).toString('base64url')));
+      const code = randomBytes(24).toString('base64url');
+      playtestLinks.add(code, bot.id);
+      return send(res, 201, { url: `/#demo=${code}` });
+    }
     if (path.startsWith('/api/public/')) {
       if (method !== 'GET') throw new HttpError(405, 'method not allowed');
       if (limited('public:' + clientIp(req), 60)) throw new HttpError(429, 'too many requests, wait a minute');
@@ -1396,7 +1439,8 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         }
         let list = await store.listClasses(who.role === 'owner' ? { includeUnregistered: true } : { teacherId: who.teacherId });
         // each teacher's sample class is made up, so the owner sees only their own
-        if (who.role === 'owner') list = list.filter((c) => !(isSampleClass(c) && c.teacherId));
+        // the welcome page's playtest class is made up too, and belongs to nobody
+        if (who.role === 'owner') list = list.filter((c) => !(isSampleClass(c) && (c.teacherId || c.publicDemo)));
         const usage = who.role === 'teacher' ? await teacherUsage({ id: who.teacherId, ...who }) : undefined;
         return send(res, 200, { classes: list.map(classOut), ...(usage ? { usage } : {}) });
       }
