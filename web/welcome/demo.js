@@ -1,6 +1,6 @@
 // Two small things on the welcome page:
 //   - "Watch a playtest": asks the server for a made-up student in the welcome page's own demo class
-//     (never a real class) and opens the game in a new tab, where that student plays one job live
+//     (never a real class) and opens the game in a new tab, where that student plays live (a break after 10 jobs)
 //     (/#demo=...). The welcome page stays open in its own tab.
 //   - A student already signed in on this device sees "Keep playing" instead of "start playing".
 //     This only reads whether a sign-in is saved here; it changes and sends nothing.

@@ -282,6 +282,9 @@ test('the playtest tab keeps its sign-in in memory and presses only buttons a st
   // browsers keep the tab silent until a real click, so the bar has a Sound button and a real click wakes it
   assert.ok(bot.includes('Turn on sound') && bot.includes('e.isTrusted') && bot.includes('sound.wake()'));
   assert.ok(app.includes('wake: () => sounds.wake()'));
+  // a teacher's playtest keeps playing until Stop; only a visitor's takes a break
+  assert.ok(!bot.includes('JOBS_TO_PLAY') && bot.includes('while (!stopped)') && bot.includes('visitor && jobsDone >= breakAt'));
+  assert.ok(bot.includes("'Keep playing'"));
   // the console offers a dropdown: the sample class or one of the teacher's own classes
   const admin = await web('admin/admin.js');
   assert.ok(admin.includes('Sample class (made-up students)'));
