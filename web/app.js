@@ -1559,10 +1559,11 @@ if (!native && 'serviceWorker' in navigator) navigator.serviceWorker.register('/
 // Run playtest: claim the one-time link for a made-up student, then let it play on screen (playtest.js).
 async function startPlaytest() {
   document.title = 'Runway Rally playtest';
+  let claim;
   try {
-    const r = await api('/api/playtest/claim', { method: 'POST', body: { code: playtestCode } });
-    state.token = r.token;
-    mem.rr_token = r.token;
+    claim = await api('/api/playtest/claim', { method: 'POST', body: { code: playtestCode } });
+    state.token = claim.token;
+    mem.rr_token = claim.token;
   } catch (e) {
     return show(
       h(
@@ -1576,6 +1577,6 @@ async function startPlaytest() {
   }
   applyWorld();
   const { runPlaytest } = await import('./playtest.js');
-  runPlaytest({ state, app, h, home: homeScreen });
+  runPlaytest({ state, app, h, home: homeScreen, sample: claim.sample !== false, className: claim.className || null });
   homeScreen();
 }

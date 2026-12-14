@@ -2,12 +2,13 @@
 // It only presses the same buttons a student would (number pad, Hint, Check, Next), one at a time,
 // with each tap ringed so it is easy to follow. The server tells this made-up student the answer
 // (real students never get it), so it can show a realistic mix: most right, a hint, a wrong try,
-// and a solved example. Its progress lands in the teacher's Sample class, never in a real class.
+// and a solved example. It plays in the class the teacher picked: the sample class, or one of theirs.
+// It starts with a look, a world and the skills check put off, so it goes straight into a job.
 
 const JOBS_TO_PLAY = 1; // about two minutes; "Play another job" plays one more
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function runPlaytest({ state, app, h }) {
+export function runPlaytest({ state, app, h, sample = true, className = null }) {
   let paused = false;
   let stopped = false;
   let fast = false;
@@ -18,7 +19,8 @@ export function runPlaytest({ state, app, h }) {
   const reduceMotion = Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
   // ---- the bar across the top ----
-  const caption = h('span', { class: 'pt-caption', 'aria-live': 'polite', text: 'Getting ready…' });
+  const caption = h('span', { class: 'pt-caption', 'aria-live': 'polite', text: 'Starting a job…' });
+  const where = sample ? 'your sample class' : className ? `your class ${className}` : 'your class';
   const pauseBtn = h('button', { class: 'pt-btn', type: 'button', text: 'Pause' });
   const speedBtn = h('button', { class: 'pt-btn', type: 'button', text: 'Faster' });
   const stopBtn = h('button', { class: 'pt-btn', type: 'button', text: 'Stop' });
@@ -26,7 +28,7 @@ export function runPlaytest({ state, app, h }) {
   const bar = h(
     'div',
     { class: 'playtest-bar', role: 'region', 'aria-label': 'Playtest' },
-    h('div', { class: 'pt-top' }, h('strong', { text: '▶ Playtest' }), h('span', { class: 'pt-note', text: 'A made-up student is playing. Nothing here counts for a real class.' })),
+    h('div', { class: 'pt-top' }, h('strong', { text: '▶ Playtest' }), h('span', { class: 'pt-note', text: sample ? 'A made-up student is playing in your sample class. Nothing here counts for a real class.' : `A made-up student is playing in ${where}. It shows on that class's list, so delete it when you're done.` })),
     h('div', { class: 'pt-row' }, caption, h('span', { class: 'pt-actions' }, moreBtn, pauseBtn, speedBtn, stopBtn)),
   );
   document.body.classList.add('playtest');
@@ -237,10 +239,10 @@ export function runPlaytest({ state, app, h }) {
     if (job) {
       if (jobsDone >= target) {
         const name = state.student?.nickname || 'the playtest student';
-        return finish(`Playtest done. ${name} is in your Sample class in the teacher console, with this progress. You can close this tab.`);
+        return finish(`Playtest done. ${name} is in ${where} in the teacher console, with this progress. You can close this tab.`);
       }
       say(jobsDone ? 'Starting another job.' : 'Starting a job.');
-      await wait(2000);
+      await wait(jobsDone ? 2000 : 600);
       const jobs = [...app.querySelectorAll('[data-bot="job"]')];
       return tap(bot('continue') || jobs[Math.floor(Math.random() * jobs.length)]);
     }
@@ -253,7 +255,6 @@ export function runPlaytest({ state, app, h }) {
     if (running) return;
     running = true;
     try {
-      await wait(1200);
       for (let guard = 0; guard < 2000 && !stopped; guard++) {
         await act();
         await wait(200);
