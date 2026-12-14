@@ -61,6 +61,11 @@ if (launched) {
   history.replaceState(null, '', location.pathname);
 }
 
+// A teacher's student link (/#class=K7QM-4XPA) fills in the class code on the join screen.
+// The code stays in the fragment, so it is never sent to the server or logged with the page request.
+const linkedClass = /^#class=([A-Za-z0-9-]{3,20})$/.exec(location.hash)?.[1]?.toUpperCase() || '';
+if (linkedClass) history.replaceState(null, '', location.pathname);
+
 const state = {
   token: store.get('rr_token'),
   student: null,
@@ -309,7 +314,7 @@ function worldScreen() {
 
 // ---------- screens ----------
 function loginScreen(msg = '') {
-  const code = h('input', { type: 'text', id: 'code', autocomplete: 'off', autocapitalize: 'characters', maxlength: 20, placeholder: 'Example: MATH-7A' });
+  const code = h('input', { type: 'text', id: 'code', autocomplete: 'off', autocapitalize: 'characters', maxlength: 20, placeholder: 'Example: MATH-7A', value: linkedClass });
   const nick = h('input', { type: 'text', id: 'nick', autocomplete: 'off', maxlength: 20, placeholder: 'Pick a fun nickname' });
   const err = h('p', { class: 'error', role: 'alert', text: msg });
   const go = h('button', { class: 'primary', type: 'submit', text: W('start') });
@@ -356,6 +361,7 @@ function loginScreen(msg = '') {
     google,
     h('button', { class: 'ghost', text: 'Played before? Use your sign-in code', onclick: () => recoverScreen() }),
   );
+  if (linkedClass && code.value) nick.focus();
 }
 
 // Sign back in on a new device, or after the browser was cleared.
