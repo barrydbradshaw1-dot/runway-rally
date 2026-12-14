@@ -825,7 +825,7 @@ function homeworkPanel() {
     h('p', {
       class: 'muted',
       text: homework.photos
-        ? 'Turn your own assignment into a commission: take a photo of a blank copy, or type the problems in. You check every problem and answer before students see it.'
+        ? 'Turn your own assignment into a commission: take a photo, use a screenshot, or type the problems in. You check every problem and answer before students see it.'
         : 'Turn your own assignment into a commission by typing the problems in. You check every problem and answer before students see it.',
     }),
     homework.offBy ? h('p', { class: 'muted', text: `${homework.offBy} has turned off photo reading, so no photos are sent to our AI provider for this class.` }) : null,
@@ -863,26 +863,41 @@ function homeworkPanel() {
   );
 }
 
-// Shrinks a photo in the browser before it is sent (about 1,600 pixels on the long side is plenty to read).
+// Shrinks a photo or screenshot in the browser before it is sent: about 1,600 pixels on the long side is
+// plenty to read, and the AI reader scales anything bigger down anyway. Big PNG screenshots become a small JPEG.
+const PICTURE_MAX_BYTES = 40 * 1024 * 1024; // refuse anything larger before trying to open it
 function shrinkPhoto(file, max = 1600) {
   return new Promise((resolveP, reject) => {
+    if (!file || (file.type && !file.type.startsWith('image/'))) return reject(new Error('That file is not a picture. Use a photo or a screenshot.'));
+    if (file.size > PICTURE_MAX_BYTES) return reject(new Error('That picture is very large. Try a screenshot, or a photo from the camera.'));
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
       const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
       const c = document.createElement('canvas');
-      c.width = Math.round(img.naturalWidth * scale);
-      c.height = Math.round(img.naturalHeight * scale);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      c.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = c.getContext('2d');
+      // Screenshots can have see-through parts, which turn black in a JPEG and hide dark text. Paint white first.
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
       URL.revokeObjectURL(url);
       resolveP(c.toDataURL('image/jpeg', 0.85));
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error('That file could not be opened as a picture.'));
+      reject(new Error('That picture could not be opened here. Try a JPEG or PNG, or take a screenshot of it.'));
     };
     img.src = url;
   });
+}
+
+// The first picture in a paste or a drop, if there is one.
+function pictureFrom(dataTransfer) {
+  for (const item of dataTransfer?.items || []) if (item.kind === 'file' && item.type.startsWith('image/')) return item.getAsFile();
+  for (const f of dataTransfer?.files || []) if (f.type.startsWith('image/')) return f;
+  return null;
 }
 
 function assignmentScreen(existing) {
@@ -945,14 +960,27 @@ function assignmentScreen(existing) {
     list.replaceChildren(...draft.problems.map(problemCard));
   }
 
-  const photoInput = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true });
-  const photoBtn = h('button', { text: '📷 Read a photo of the assignment', onclick: () => photoInput.click() });
-  photoInput.addEventListener('change', async () => {
-    const file = photoInput.files?.[0];
-    photoInput.value = '';
-    if (!file) return;
-    photoBtn.disabled = true;
-    photoBtn.textContent = 'Reading the photo…';
+  // Two ways in on phones and tablets: the camera, or a picture already saved (screenshots included).
+  // On a computer the camera button is hidden; teachers pick a file, drop one on the box, or paste a screenshot.
+  const cameraInput = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true });
+  const pickInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif,image/heic,image/heif,image/*', hidden: true });
+  const touch = window.matchMedia?.('(pointer: coarse)').matches;
+  const cameraBtn = touch ? h('button', { type: 'button', text: '📷 Take a photo', onclick: () => cameraInput.click() }) : null;
+  const pickBtn = h('button', { type: 'button', text: '🖼️ Choose a picture or screenshot', onclick: () => pickInput.click() });
+  const status = h('p', { class: 'muted', role: 'status' });
+  const dropZone = h(
+    'div',
+    { class: 'dropzone', tabindex: '0', 'aria-label': 'Photo or screenshot of the assignment' },
+    h('div', { class: 'row' }, cameraBtn, pickBtn),
+    h('p', { class: 'muted', text: touch ? 'Take a photo of the page, or pick a screenshot from your photos.' : 'Or drop a picture here, or copy a screenshot and paste it with Ctrl+V (⌘V on a Mac).' }),
+    status,
+  );
+  let busy = false;
+  async function readPicture(file) {
+    if (!file || busy) return;
+    busy = true;
+    for (const b of [cameraBtn, pickBtn]) if (b) b.disabled = true;
+    status.textContent = 'Reading the picture…';
     found.replaceChildren();
     try {
       const image = await shrinkPhoto(file);
@@ -960,22 +988,52 @@ function assignmentScreen(existing) {
       // drop the empty starter problem, then add what was read
       draft.problems = draft.problems.filter((p) => p.prompt.trim() || p.answer.trim());
       draft.problems.push(...r.problems);
+      if (!draft.problems.length) draft.problems.push(blank());
       renderList();
       found.replaceChildren(
         ...[
-          h('p', { class: 'notice', text: r.problems.length ? `Found ${r.problems.length} ${r.problems.length === 1 ? 'problem' : 'problems'}. Check each question, answer and skill below. Ones with a note need a closer look.` : 'No problems with a single-number answer were found on that photo.' }),
+          h('p', { class: 'notice', text: r.problems.length ? `Found ${r.problems.length} ${r.problems.length === 1 ? 'problem' : 'problems'}. Check each question, answer and skill below. Ones with a note need a closer look.` : 'No problems with a single-number answer were found in that picture.' }),
           r.note ? h('p', { class: 'muted', text: r.note }) : null,
           r.skipped.length
-            ? h('details', {}, h('summary', { text: `${r.skipped.length} left out (they need words, a drawing or more than one answer)` }), h('ul', {}, r.skipped.map((s) => h('li', { text: `${s.text}: ${s.reason}` }))))
+            ? h('details', { open: !r.problems.length }, h('summary', { text: `${r.skipped.length} left out (the game can only check answers that are one number)` }), h('ul', {}, r.skipped.map((s) => h('li', { text: `${s.text}: ${s.reason}` }))))
             : null,
         ].filter(Boolean),
       );
     } catch (e) {
       found.replaceChildren(h('p', { class: 'error', text: e.message }));
     }
-    photoBtn.disabled = false;
-    photoBtn.textContent = '📷 Read a photo of the assignment';
+    status.textContent = '';
+    for (const b of [cameraBtn, pickBtn]) if (b) b.disabled = false;
+    busy = false;
+  }
+  for (const input of [cameraInput, pickInput]) {
+    input.addEventListener('change', () => {
+      const file = input.files?.[0];
+      input.value = '';
+      readPicture(file);
+    });
+  }
+  dropZone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    dropZone.classList.add('over');
   });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('over'));
+  dropZone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropZone.classList.remove('over');
+    const file = pictureFrom(e.dataTransfer);
+    if (file) readPicture(file);
+    else found.replaceChildren(h('p', { class: 'error', text: 'Drop a picture: a photo or a screenshot.' }));
+  });
+  // Paste a screenshot anywhere on this screen, except into a text box (text pastes there as usual).
+  const onPaste = (e) => {
+    if (!dropZone.isConnected) return document.removeEventListener('paste', onPaste);
+    const file = pictureFrom(e.clipboardData);
+    if (!file) return;
+    e.preventDefault();
+    readPicture(file);
+  };
+  if (homework.photos) document.addEventListener('paste', onPaste);
 
   const title = h('input', { type: 'text', maxlength: '60', placeholder: 'Tuesday homework, page 42', 'aria-label': 'Assignment name' });
   title.value = draft.title;
@@ -1012,8 +1070,10 @@ function assignmentScreen(existing) {
         ? h(
             'div',
             { class: 'stack' },
-            h('div', { class: 'row' }, photoBtn, photoInput),
-            h('p', { class: 'muted', text: 'Use a photo of a blank copy, with no student names or work on it. The photo is sent once to our AI provider to find the problems, and is not kept. Only problems with a single-number answer can be practiced.' }),
+            dropZone,
+            cameraInput,
+            pickInput,
+            h('p', { class: 'muted', text: 'Use a blank copy, with no student names or work on it. The picture is sent once to our AI provider to find the problems, and is not kept. Only problems with a single-number answer can be practiced.' }),
             found,
           )
         : h('p', { class: 'muted', text: 'Type each problem and its answer. Only problems with a single-number answer (like 12, -3, 4.5 or 3/4) can be practiced.' }),
