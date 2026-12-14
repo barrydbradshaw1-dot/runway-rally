@@ -187,7 +187,7 @@ export const emails = {
       text:
         `Hi ${name},\n\nWelcome to Runway Rally. Here is your teacher key:\n\n${key}\n\n` +
         `Keep it private, like a password. It is shown only in this email.\n\n` +
-        `Getting started:\n1. Go to ${admin} and paste your key.\n2. Under "Create a class", give your class a name, like Period 3 Math, and confirm your school has approved Runway Rally.\n3. Share the class code it shows. Students go to ${c.publicUrl}, type the code and make up a nickname. No student emails or real names are needed.` +
+        `Getting started:\n1. Go to ${admin} and paste your key.\n2. Under "Create a class", give your class a name, like Period 3 Math, and confirm your school has approved Runway Rally.\n3. Share the class code it shows. Students go to ${c.publicUrl}, tap I'm a student, type the code and make up a nickname. The class link in your console opens the game with the code filled in. No student emails or real names are needed.` +
         caps +
         `\n\nLost your key? Ask for a new one at ${c.publicUrl}/teachers/#lost\nQuestions? Reply to this email or see ${c.publicUrl}/support/\nPrivacy policy: ${c.publicUrl}/privacy/\n\n${SIGN}${footer(c)}`,
     };

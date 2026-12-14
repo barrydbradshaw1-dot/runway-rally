@@ -1503,6 +1503,7 @@ function wardrobeScreen(focus) {
 // The website caches itself with a service worker; the phone apps already carry their files.
 if (!native && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 (async () => {
+  if (window.rrLeaving) return; // front-door.js is opening the welcome page instead
   if (!state.token && prefs) {
     try {
       const { value } = await prefs.get({ key: 'rr_token' });

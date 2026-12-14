@@ -142,7 +142,31 @@ export function createProspects({ dataDir = DEFAULT_DATA_DIR } = {}) {
     return out;
   }
 
-  return { states, state };
+  // What the school lists cover, for the public welcome page: states, districts and schools, added up
+  // from the same NCES files the teacher dropdowns use. Read once; the files change only with a deploy.
+  let totalsCache = null;
+  async function totals() {
+    if (totalsCache) return totalsCache;
+    const index = await readIndex();
+    let states = 0;
+    let districts = 0;
+    let schools = 0;
+    let directoryYear = null;
+    const codes = [];
+    for (const s of STATES) {
+      const d = index[s.code];
+      if (!d) continue;
+      states++;
+      codes.push(s.code);
+      districts += Number(d.districts) || 0;
+      schools += Number(d.schools) || 0;
+      if (d.directoryYear && (!directoryYear || d.directoryYear > directoryYear)) directoryYear = d.directoryYear;
+    }
+    totalsCache = { states, codes, districts, schools, directoryYear, directorySchoolYear: schoolYear(directoryYear) };
+    return totalsCache;
+  }
+
+  return { states, state, totals };
 }
 
 // ---------------- improvement steps ----------------

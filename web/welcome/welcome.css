@@ -124,6 +124,42 @@ a.button.teacher { background: linear-gradient(135deg, #24c6a0, #14a89a); color:
 .model.arriving .avatar { animation: walk-on 0.6s ease-out both; }
 @keyframes walk-on { from { opacity: 0; transform: translateX(-40px); } to { opacity: 1; transform: none; } }
 
+/* what it covers */
+.coverage, .picker { display: grid; gap: 12px; }
+.coverage h2, .picker h2 { text-align: center; }
+.tiles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.tile {
+  display: grid;
+  gap: 2px;
+  text-align: center;
+  padding: 14px 8px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #f1edff, #e6f8f3);
+}
+.tile strong { font-size: clamp(1.6rem, 6vw, 2.2rem); line-height: 1.1; color: #4a31c4; font-variant-numeric: tabular-nums; }
+.tile span { font-weight: 650; color: var(--ink); }
+
+/* find your school */
+.pick-fields { display: grid; gap: 12px; }
+.pick-fields select {
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 2px solid #d9d2ff;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 500;
+}
+.pick-fields select:focus-visible { outline: 3px solid #6a4cff; outline-offset: 2px; }
+.pick-fields select:disabled { opacity: 0.6; }
+.pick-result:empty { display: none; }
+.pick-result { display: grid; gap: 8px; }
+.pick-card { display: grid; gap: 6px; padding: 12px 14px; border-radius: 16px; background: #f4f1ff; }
+.pick-card.done { background: #e6f8f3; border: 2px solid #24c6a0; }
+.picker .links { display: flex; justify-content: center; }
+
 /* how it works */
 .how { display: grid; gap: 14px; }
 .how h2, .teachers h2 { text-align: center; }
@@ -144,6 +180,8 @@ a.button.teacher { background: linear-gradient(135deg, #24c6a0, #14a89a); color:
 
 @media (min-width: 720px) {
   .steps { grid-template-columns: repeat(3, 1fr); }
+  .tiles { grid-template-columns: repeat(4, 1fr); }
+  .pick-fields { grid-template-columns: repeat(3, 1fr); align-items: end; }
   .choose { grid-template-columns: 1fr 1fr; width: min(100%, 680px); }
 }
 
