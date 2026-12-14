@@ -37,6 +37,7 @@ import {
 import { createProspects, buildPitch } from './prospects.js';
 import { publicCoverage, fillWelcome, stateStandards, knownState } from './welcome.js';
 import { STATES, STATE_BY_CODE } from './states.js';
+import { wrongAnswer, SAMPLE_CLASS_NAME, PLAYTEST_PREFIX, PLAYTEST_KEEP, isSampleClass, buildSampleStudents, newDemoStudent, createPlaytestLinks } from './sample.js';
 import { standardsFor, standardsBrief } from './standards.js';
 import { cleanWorld, DEFAULT_WORLD, WORLD_IDS } from '../../web/worlds.js';
 import { emailConfig, makeMailer, cleanEmail, emailKey, classifyEmail, emails, linkSecret, unsubToken, readUnsubToken, GRADES, PERSONAL_EMAIL_MESSAGE, unknownSchoolMessage, SUPPORT_ROLES, DEFAULT_SUPPORT_EMAIL } from './teacher-signup.js';
@@ -162,7 +163,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
   // Google sign-in and Google Classroom roster import (google/google.js); off until GOOGLE_CLIENT_ID/SECRET are set
   const googleConfig = loadGoogleConfig(env);
   const google = createGoogleService({ store, config: googleConfig, fetchImpl, now });
-  const pubBase = (s) => ({ ...publicStudent(s), viaLti: Boolean(s.lti), viaGoogle: Boolean(s.google) });
+  const pubBase = (s) => ({ ...publicStudent(s), viaLti: Boolean(s.lti), viaGoogle: Boolean(s.google), ...(s.demo === true ? { demo: true } : {}) });
   const pub = pubBase;
   const clock = () => (now ? now() : Date.now());
   // The browser sends its time zone offset (minutes behind UTC) so days and streaks follow her clock.
@@ -179,7 +180,8 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
     maxStudents: t?.maxStudents ?? teacherLimits.maxStudents,
   });
   async function teacherUsage(teacher) {
-    const mine = await store.listClasses({ teacherId: teacher.id });
+    // the sample class and its made-up students never count toward a teacher's limits
+    const mine = (await store.listClasses({ teacherId: teacher.id })).filter((c) => !isSampleClass(c));
     const { maxClasses, maxStudents } = limitsOf(teacher);
     return {
       classes: mine.length,
@@ -249,6 +251,35 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
     if (Object.values(result).some((n) => n > 0)) await store.addAudit('retention', 'retention', result);
     return result;
   }
+
+  // ----- sample class and playtest (see sample.js) -----
+  // A teacher's sample class is the one with their teacherId; the owner's has no teacher.
+  const playtestLinks = createPlaytestLinks({ now: clock, hash: (code) => sha256('playtest:' + code) });
+  async function sampleClassOf(who) {
+    const mineOnly = who.role === 'teacher' ? { teacherId: who.teacherId } : {};
+    return (await store.listClasses(mineOnly)).find((c) => isSampleClass(c) && (who.role === 'teacher' ? c.teacherId === who.teacherId : !c.teacherId)) || null;
+  }
+  // Makes the caller's sample class if they have none. reset: the made-up students start over.
+  async function ensureSampleClass(who, { reset = false } = {}) {
+    if (who.role === 'lti') throw new HttpError(403, 'the sample class is for teacher accounts. Open the console with your teacher key to use it');
+    const had = await sampleClassOf(who);
+    if (had && !reset) return { cls: had, made: false };
+    if (had) await store.deleteClass(had.code);
+    const data = { kind: 'sample', sample: true, name: SAMPLE_CLASS_NAME, joinOpen: false, createdAt: new Date(clock()).toISOString(), ...(who.role === 'teacher' ? { teacherId: who.teacherId } : {}) };
+    let cls = null;
+    if (had) cls = await store.createClass(had.code, { ...data, createdAt: had.createdAt || data.createdAt });
+    for (let i = 0; i < 5 && !cls; i++) cls = await store.createClass(newClassCode(), data);
+    if (!cls) throw new HttpError(500, 'could not make a class code, try again');
+    const students = buildSampleStudents(cls.code, { rng, now: clock() });
+    // each made-up student gets a sign-in token nobody holds, so no one can sign in as them
+    for (const st of students) await store.createStudent(st, sha256('sample:' + randomBytes(24).toString('base64url')));
+    await store.addAudit(actorOf(who), had ? 'sample_class_reset' : 'sample_class', { classCode: cls.code, students: students.length });
+    return { cls: { ...cls, students: students.length }, made: true };
+  }
+  // A playtest bot is told the answer (and a wrong one to try first), so it can play on screen like a student.
+  // Only made-up students: a real student's problem never carries its answer.
+  const peek = (student, task, out) =>
+    student.demo === true && task?.answerText !== undefined ? { ...out, demo: { answer: String(task.answerText), wrong: wrongAnswer(task) } } : out;
 
   async function issueRecoveryCode(student) {
     const code = newRecoveryCode();
@@ -387,6 +418,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
     authorizedPolicy: c.authorization?.policy || null,
     createdAt: c.createdAt || null,
     students: c.students ?? null,
+    sample: isSampleClass(c),
   });
 
   // What a class lets its students and teacher do. Family progress links and "Delete my data" are on
@@ -825,6 +857,20 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       return done();
     }
 
+    // A playtest tab trades its one-time link for the bot's sign-in (the tab keeps it in memory only).
+    if (method === 'POST' && path === '/api/playtest/claim') {
+      if (limited('playtest:' + clientIp(req), 20)) throw new HttpError(429, 'too many tries, wait a minute');
+      const body = await readJson(req);
+      const code = typeof body.code === 'string' && /^[A-Za-z0-9_-]{20,64}$/.test(body.code) ? body.code : null;
+      const id = code ? playtestLinks.take(code) : null;
+      const bot = id ? await store.getStudent(id) : null;
+      if (!bot || bot.demo !== true) throw new HttpError(404, 'this playtest link has expired or was already used. Start a new playtest from the teacher console');
+      const token = randomBytes(24).toString('base64url');
+      await store.addToken(bot.id, sha256(token));
+      await store.addEvent(bot.id, 'session_start', { playtest: true });
+      return send(res, 200, { token, nickname: bot.nickname });
+    }
+
     if (method === 'POST' && path === '/api/session') {
       const body = await readJson(req);
       const classCode = cleanClassCode(body.classCode);
@@ -1141,6 +1187,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         authorizedPolicy: cls?.authorization?.policy || null,
         policyVersion: POLICY_VERSION,
         kind: cls ? classOut(cls).kind : 'unregistered',
+        sample: isSampleClass(cls),
         skills: CATALOG.skills,
         skillInfo: skillInfoFor(std),
         standards: standardsBrief(std),
@@ -1181,6 +1228,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       if (!UUID.test(rest[2])) throw new HttpError(404, 'not found');
       const s = await store.getStudent(rest[2]);
       if (!s || s.classCode !== code) throw new HttpError(404, 'that student is not in this class');
+      if (s.demo) throw new HttpError(400, 'this is a made-up student in your sample class, so it has no sign-in code');
       if (s.lti) throw new HttpError(400, 'Brightspace students sign in through Brightspace and do not need a code');
       if (s.google) throw new HttpError(400, 'this student signs in with their school Google account and does not need a code');
       const recoveryCode = await issueRecoveryCode(s);
@@ -1262,6 +1310,9 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         if (!cleanWorld(body.world)) throw new HttpError(400, `world should be one of ${WORLD_IDS.join(', ')}`);
         patch.world = body.world;
       }
+      if (isSampleClass(cls) && ((body.districtId !== undefined && body.districtId !== null) || (body.teacherId !== undefined && who.role === 'owner'))) {
+        throw new HttpError(400, 'a sample class has only made-up students, so it stays out of districts and with the teacher who made it');
+      }
       if (body.districtId !== undefined) {
         requireOwner(who);
         patch.districtId = await cleanDistrictId(body.districtId);
@@ -1342,7 +1393,9 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
           const c = await store.getClass(who.classCode);
           return send(res, 200, { classes: c ? [classOut({ ...c, students: (await store.listClass(c.code)).length })] : [] });
         }
-        const list = await store.listClasses(who.role === 'owner' ? { includeUnregistered: true } : { teacherId: who.teacherId });
+        let list = await store.listClasses(who.role === 'owner' ? { includeUnregistered: true } : { teacherId: who.teacherId });
+        // each teacher's sample class is made up, so the owner sees only their own
+        if (who.role === 'owner') list = list.filter((c) => !(isSampleClass(c) && c.teacherId));
         const usage = who.role === 'teacher' ? await teacherUsage({ id: who.teacherId, ...who }) : undefined;
         return send(res, 200, { classes: list.map(classOut), ...(usage ? { usage } : {}) });
       }
@@ -1394,6 +1447,34 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         throw new HttpError(500, 'could not make a class code, try again');
       }
       throw new HttpError(405, 'method not allowed');
+    }
+
+    // ----- sample class and playtest -----
+    //   POST /api/admin/sample-class            { reset? }  the caller's sample class (made if missing)
+    //   POST /api/admin/sample-class/playtest              a new playtest bot, and a one-time link that opens
+    //                                                      the game where it plays by itself (/#playtest=...)
+    if (method === 'POST' && (path === '/api/admin/sample-class' || path === '/api/admin/sample-class/playtest')) {
+      if (limited('admin:' + clientIp(req), 30)) throw new HttpError(429, 'too many attempts, wait a minute');
+      const who = await requireTeacher(req);
+      const body = await readJson(req);
+      if (path === '/api/admin/sample-class') {
+        const { cls, made } = await ensureSampleClass(who, { reset: body.reset === true });
+        return send(res, made ? 201 : 200, { class: classOut(cls), made });
+      }
+      const { cls } = await ensureSampleClass(who);
+      const kids = (await store.listClass(cls.code)).filter((x) => x.demo === true && String(x.nickname || '').startsWith(PLAYTEST_PREFIX));
+      const numberOf = (x) => Number(/(\d+)$/.exec(x.nickname)?.[1] || 0);
+      kids.sort((a, b) => numberOf(a) - numberOf(b));
+      // keep the newest few bots, so a teacher can look at what they did, without the class filling up
+      for (const old of kids.slice(0, Math.max(0, kids.length - (PLAYTEST_KEEP - 1)))) await store.deleteStudent(cls.code, old.id);
+      const n = kids.length ? numberOf(kids[kids.length - 1]) + 1 : 1;
+      const bot = newDemoStudent({ classCode: cls.code, nickname: `${PLAYTEST_PREFIX} ${n}`, rng, look: false });
+      bot.playtest = true;
+      await store.createStudent(bot, sha256('sample:' + randomBytes(24).toString('base64url')));
+      const code = randomBytes(24).toString('base64url');
+      playtestLinks.add(code, bot.id);
+      await store.addAudit(actorOf(who), 'playtest_start', { classCode: cls.code, students: 1 });
+      return send(res, 201, { classCode: cls.code, nickname: bot.nickname, url: `/#playtest=${code}` });
     }
 
     // ----- one district's schools, for a teacher's school dropdown (public NCES data) -----
@@ -1549,7 +1630,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
           let moved = 0;
           if (districtId) {
             for (const c of await store.listClasses({ teacherId: id })) {
-              if (!c.districtId) await store.upsertClass(c.code, { districtId }), moved++;
+              if (!c.districtId && !isSampleClass(c)) await store.upsertClass(c.code, { districtId }), moved++;
             }
           }
           await store.addAudit('owner', 'teacher_district', { teacherId: id, districtId, classes: moved });
@@ -1565,6 +1646,9 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         return send(res, 200, out);
       }
       if (method === 'DELETE' && !sub) {
+        if (!(await store.getTeacher(id))) throw new HttpError(404, 'teacher not found');
+        // their sample class is made up, so it goes with them (their real classes stay)
+        for (const c of await store.listClasses({ teacherId: id })) if (isSampleClass(c)) await store.deleteClass(c.code);
         if (!(await store.deleteTeacher(id))) throw new HttpError(404, 'teacher not found');
         await store.addAudit('owner', 'remove_teacher', { teacherId: id });
         return send(res, 200, { removed: true });
@@ -1708,7 +1792,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         const body = await readJson(req);
         const existing = await taskFor(student);
         if (existing) {
-          return send(res, 200, { resumed: true, task: publicTask(existing, student.commission), student: pub(student) });
+          return send(res, 200, { resumed: true, task: peek(student, existing, publicTask(existing, student.commission)), student: pub(student) });
         }
         if (body.assignmentId !== undefined) {
           const cls = student.classCode ? await store.getClass(student.classCode) : null;
@@ -1719,7 +1803,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
           await store.saveTask(task);
           await store.saveStudent(student);
           await store.addEvent(student.id, 'commission_start', { skill: task.skill, theme: 'runway', assignment: a.id });
-          return send(res, 200, { story, repair: false, task: publicTask(task, student.commission), student: pub(student) });
+          return send(res, 200, { story, repair: false, task: peek(student, task, publicTask(task, student.commission)), student: pub(student) });
         }
         if (body.theme !== undefined && !THEMES.includes(body.theme)) throw new HttpError(400, 'unknown theme');
         const es = await spanishOn(student);
@@ -1728,7 +1812,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         await store.saveTask(task);
         await store.saveStudent(student);
         await store.addEvent(student.id, 'commission_start', { skill: student.commission.skill, theme: student.commission.theme, repair });
-        return send(res, 200, { story, ...(storyEs ? { storyEs } : {}), repair, task: publicTask(task, student.commission), student: pub(student) });
+        return send(res, 200, { story, ...(storyEs ? { storyEs } : {}), repair, task: peek(student, task, publicTask(task, student.commission)), student: pub(student) });
       }
 
       if (method === 'POST' && path === '/api/hint') {
@@ -1764,7 +1848,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         if (!result.retry && !result.commissionComplete) {
           const t = nextTask(student, rng, { now: clock(), es: await spanishOn(student) });
           await store.saveTask(t);
-          next = publicTask(t, student.commission);
+          next = peek(student, t, publicTask(t, student.commission));
         }
         await store.saveStudent(student);
         if (result.commissionComplete) lti.schedulePostScore(student);
@@ -1785,14 +1869,14 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         const p = student.placement;
         if (p?.status === 'active' && p.taskId && !body.restart) {
           const t = await store.getTask(p.taskId);
-          if (t && !t.answered) return send(res, 200, { resumed: true, task: publicTask(t), student: pub(student) });
+          if (t && !t.answered) return send(res, 200, { resumed: true, task: peek(student, t, publicTask(t)), student: pub(student) });
         }
         startPlacement(student, { now: clock() });
         const task = placementTask(student, rng, { es: await spanishOn(student), world: worldNow() });
         await store.saveTask(task);
         await store.saveStudent(student);
         await store.addEvent(student.id, 'placement_start');
-        return send(res, 200, { task: publicTask(task), student: pub(student) });
+        return send(res, 200, { task: peek(student, task, publicTask(task)), student: pub(student) });
       }
 
       if (method === 'POST' && path === '/api/placement/answer') {
@@ -1808,7 +1892,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         else summary = finishPlacement(student, { now: clock() });
         await store.saveStudent(student);
         await store.addEvent(student.id, summary ? 'placement_done' : 'placement_answer', { skill: task.skill, skipped: body.skip === true });
-        return send(res, 200, { next: next ? publicTask(next) : null, summary, student: pub(student) });
+        return send(res, 200, { next: next ? peek(student, next, publicTask(next)) : null, summary, student: pub(student) });
       }
 
       if (method === 'POST' && path === '/api/placement/skip') {

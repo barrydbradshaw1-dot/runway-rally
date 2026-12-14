@@ -1,0 +1,270 @@
+// Run playtest: a made-up student plays the real game on screen while a teacher watches.
+// It only presses the same buttons a student would (number pad, Hint, Check, Next), one at a time,
+// with each tap ringed so it is easy to follow. The server tells this made-up student the answer
+// (real students never get it), so it can show a realistic mix: most right, a hint, a wrong try,
+// and a solved example. Its progress lands in the teacher's Sample class, never in a real class.
+
+const JOBS_TO_PLAY = 1; // about two minutes; "Play another job" plays one more
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export function runPlaytest({ state, app, h }) {
+  let paused = false;
+  let stopped = false;
+  let fast = false;
+  let jobsDone = 0;
+  let target = JOBS_TO_PLAY;
+  let problems = 0;
+  const plans = new Map(); // task id -> { steps, i }
+  const reduceMotion = Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+
+  // ---- the bar across the top ----
+  const caption = h('span', { class: 'pt-caption', 'aria-live': 'polite', text: 'Getting ready…' });
+  const pauseBtn = h('button', { class: 'pt-btn', type: 'button', text: 'Pause' });
+  const speedBtn = h('button', { class: 'pt-btn', type: 'button', text: 'Faster' });
+  const stopBtn = h('button', { class: 'pt-btn', type: 'button', text: 'Stop' });
+  const moreBtn = h('button', { class: 'pt-btn pt-more', type: 'button', text: 'Play another job', hidden: true });
+  const bar = h(
+    'div',
+    { class: 'playtest-bar', role: 'region', 'aria-label': 'Playtest' },
+    h('div', { class: 'pt-top' }, h('strong', { text: '▶ Playtest' }), h('span', { class: 'pt-note', text: 'A made-up student is playing. Nothing here counts for a real class.' })),
+    h('div', { class: 'pt-row' }, caption, h('span', { class: 'pt-actions' }, moreBtn, pauseBtn, speedBtn, stopBtn)),
+  );
+  document.body.classList.add('playtest');
+  document.body.append(bar);
+  pauseBtn.addEventListener('click', () => {
+    paused = !paused;
+    pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+    if (paused) say('Paused. You can look around, then press Resume.');
+  });
+  speedBtn.addEventListener('click', () => {
+    fast = !fast;
+    speedBtn.textContent = fast ? 'Normal speed' : 'Faster';
+  });
+  stopBtn.addEventListener('click', () => finish('Stopped. You can play from here yourself, or close this tab.'));
+  moreBtn.addEventListener('click', () => {
+    target = jobsDone + 1;
+    stopped = false;
+    moreBtn.hidden = true;
+    pauseBtn.hidden = false;
+    speedBtn.hidden = false;
+    stopBtn.hidden = false;
+    say('Starting another job.');
+    setTimeout(loop, 400); // lets the last round finish winding down first
+  });
+
+  function say(text) {
+    caption.textContent = text;
+  }
+  function finish(text) {
+    stopped = true;
+    paused = false;
+    pauseBtn.textContent = 'Pause';
+    say(text);
+    pauseBtn.hidden = true;
+    speedBtn.hidden = true;
+    stopBtn.hidden = true;
+    moreBtn.hidden = false;
+  }
+
+  // waits that pause and stop can interrupt; "fast" cuts every wait
+  async function wait(ms) {
+    let left = fast ? ms * 0.35 : ms;
+    while (left > 0 || paused) {
+      if (stopped) throw new Stop();
+      await sleep(100);
+      if (!paused) left -= 100;
+    }
+    if (stopped) throw new Stop();
+  }
+
+  const $ = (sel) => app.querySelector(sel);
+  const bot = (name) => $(`[data-bot="${name}"]`);
+  const visible = (el) => Boolean(el?.isConnected && !el.disabled && !el.closest('[hidden]'));
+
+  // Rings the button, then presses it, so the teacher sees each tap.
+  async function tap(el, pause = 350) {
+    if (!visible(el)) return false;
+    el.scrollIntoView?.({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
+    el.classList.add('bot-tap');
+    await wait(pause);
+    el.click();
+    setTimeout(() => el.classList.remove('bot-tap'), 250);
+    return true;
+  }
+
+  // Types an answer on the number pad, one key at a time.
+  async function type(answer) {
+    if (state.input) await tap(bot('clear'), 200);
+    for (const ch of answer) {
+      const key = $(`[data-key="${ch === '−' ? '-' : ch}"]`);
+      if (!key) continue;
+      await tap(key, 160);
+      await wait(260);
+    }
+  }
+
+  // How this made-up student handles a problem. The first few show each part of the game once;
+  // after that it is mostly right, with the odd hint or wrong try, the way a real student plays.
+  function planFor(task) {
+    const n = ++problems;
+    const steps =
+      n === 1 ? ['hint', 'right'] : n === 2 ? ['wrong', 'right'] : n === 4 ? ['watch', 'right'] : pickPlan();
+    return { steps: task.demo ? steps : ['skip'], i: 0 };
+  }
+  function pickPlan() {
+    const r = Math.random();
+    if (r < 0.65) return ['right'];
+    if (r < 0.82) return ['wrong', 'right'];
+    if (r < 0.95) return ['hint', 'right'];
+    return ['watch', 'right'];
+  }
+
+  async function onTask() {
+    const t = state.task;
+    if (!plans.has(t.id)) plans.set(t.id, planFor(t));
+    const plan = plans.get(t.id);
+    const step = plan.steps[plan.i] || 'right';
+    plan.i += 1;
+    if (step === 'skip') return finish('This made-up student has no answer to type. Press Play another job to try again.');
+    if (step === 'hint') {
+      say('Reading the problem… stuck, so asking for a hint.');
+      await wait(1800);
+      const before = state.hintLevel;
+      await tap(bot('hint'));
+      await until(() => state.hintLevel > before, 4000);
+      say('Reading the first step of the hint.');
+      return wait(2600);
+    }
+    if (step === 'watch') {
+      say('Reading the problem… asking to watch a solved one first.');
+      await wait(1800);
+      await tap(bot('watch'));
+      return until(() => bot('now-i-try'), 4000);
+    }
+    const answer = step === 'wrong' ? t.demo.wrong : t.demo.answer;
+    say(step === 'wrong' ? 'Working it out… (this try will be wrong, to show what students see)' : 'Working it out…');
+    await wait(step === 'right' && plan.i === 1 ? 2200 : 1200);
+    say(`Typing ${answer}`);
+    await type(answer);
+    say('Checking the answer.');
+    await tap(bot('check'));
+    await until(() => !bot('check') || (!state.busy && !state.input), 6000);
+    if (state.task === t && bot('check')) {
+      say('Not right yet. Reading the feedback.');
+      await wait(2600);
+    }
+  }
+
+  async function until(test, ms) {
+    for (let left = ms; left > 0; left -= 100) {
+      if (test()) return true;
+      await wait(100);
+    }
+    return false;
+  }
+
+  async function onLook() {
+    say('Designing a look: picking a skin tone, hair and an outfit.');
+    for (const tab of ['skin', 'hair', 'style']) {
+      await tap(app.querySelector(`#look-tab-${tab}`), 300);
+      await wait(700);
+      const opts = [...app.querySelectorAll('.look-panel label.opt')];
+      const pick = opts[Math.floor(Math.random() * opts.length)];
+      if (pick) await tap(pick, 450);
+      await wait(900);
+    }
+    say('Saving the look.');
+    await tap(bot('save-look'));
+    await until(() => !bot('save-look'), 5000);
+  }
+
+  // One step at a time: look at the screen, do what a student would do there.
+  async function act() {
+    if (bot('check-later')) {
+      say('Skipping the skills check for now (real students usually take it first).');
+      await wait(2200);
+      return tap(bot('check-later'));
+    }
+    if (bot('placement-next')) {
+      const t = state.task;
+      say('Skills check: answering.');
+      await wait(1500);
+      if (t?.demo) {
+        await type(t.demo.answer);
+        return tap(bot('placement-next'));
+      }
+      return tap(bot('placement-skip'));
+    }
+    if (bot('placement-done')) {
+      say('Skills check done.');
+      await wait(2000);
+      return tap(bot('placement-done'));
+    }
+    if (bot('world-keep')) {
+      say('Keeping the world it started in.');
+      await wait(1800);
+      return tap(bot('world-keep'));
+    }
+    if (bot('look-design')) {
+      say('First, the student designs their look.');
+      await wait(1800);
+      return tap(bot('look-design'));
+    }
+    if (bot('save-look')) return onLook();
+    if (bot('check') && state.task) return onTask();
+    if (bot('now-i-try')) {
+      say('Reading a solved example, step by step.');
+      await wait(4500);
+      return tap(bot('now-i-try'));
+    }
+    if (bot('next')) {
+      say(state.student && bot('next').textContent.includes('Next') ? 'Got feedback. On to the next problem.' : 'Job finished!');
+      await wait(2600);
+      return tap(bot('next'));
+    }
+    if (bot('reward-done')) {
+      jobsDone += 1;
+      say(`Job ${jobsDone} complete. Looking at the reward.`);
+      await wait(3500);
+      return tap(bot('reward-done'));
+    }
+    if (bot('wrap-done')) {
+      say('Session summary.');
+      await wait(3000);
+      return tap(bot('wrap-done'));
+    }
+    const job = bot('continue') || app.querySelector('[data-bot="job"]');
+    if (job) {
+      if (jobsDone >= target) {
+        const name = state.student?.nickname || 'the playtest student';
+        return finish(`Playtest done. ${name} is in your Sample class in the teacher console, with this progress. You can close this tab.`);
+      }
+      say(jobsDone ? 'Starting another job.' : 'Starting a job.');
+      await wait(2000);
+      const jobs = [...app.querySelectorAll('[data-bot="job"]')];
+      return tap(bot('continue') || jobs[Math.floor(Math.random() * jobs.length)]);
+    }
+    if (app.querySelector('form')) return finish('The playtest sign-in ended. Press Run playtest in the teacher console to start a new one.');
+    return wait(300);
+  }
+
+  let running = false;
+  async function loop() {
+    if (running) return;
+    running = true;
+    try {
+      await wait(1200);
+      for (let guard = 0; guard < 2000 && !stopped; guard++) {
+        await act();
+        await wait(200);
+      }
+    } catch (e) {
+      if (!(e instanceof Stop)) finish(`The playtest stopped: ${e.message}`);
+    } finally {
+      running = false;
+    }
+  }
+  loop();
+}
+
+class Stop extends Error {}

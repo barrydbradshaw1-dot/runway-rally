@@ -232,7 +232,8 @@ export class MemoryStore {
   }
   async listTeachers() {
     return [...this.teachers.values()].map((t) => {
-      const mine = [...this.classes.values()].filter((c) => c.teacherId === t.id).map((c) => c.code);
+      // a teacher's sample class (made-up students) is left out of the counts
+      const mine = [...this.classes.values()].filter((c) => c.teacherId === t.id && !(c.sample === true || c.kind === 'sample')).map((c) => c.code);
       const students = [...this.students.values()].filter((s) => mine.includes(s.classCode)).length;
       return { ...this.#teacherOut(t), createdAt: t.createdAt, classes: mine.length, students };
     });
@@ -560,8 +561,8 @@ export class PgStore {
   async listTeachers() {
     const r = await this.pool.query(
       `SELECT t.id, t.name, t.email, t.school, t.updates_off AS "updatesOff", t.max_classes AS "maxClasses", t.max_students AS "maxStudents", t.district_id AS "districtId", (t.google_tag IS NOT NULL) AS google, t.created_at AS "createdAt",
-              (SELECT count(*)::int FROM classes c WHERE c.data->>'teacherId' = t.id::text) AS classes,
-              (SELECT count(*)::int FROM students s JOIN classes c ON c.code = s.class_code WHERE c.data->>'teacherId' = t.id::text) AS students
+              (SELECT count(*)::int FROM classes c WHERE c.data->>'teacherId' = t.id::text AND coalesce(c.data->>'kind', '') <> 'sample') AS classes,
+              (SELECT count(*)::int FROM students s JOIN classes c ON c.code = s.class_code WHERE c.data->>'teacherId' = t.id::text AND coalesce(c.data->>'kind', '') <> 'sample') AS students
        FROM teachers t ORDER BY t.created_at`,
     );
     return r.rows;

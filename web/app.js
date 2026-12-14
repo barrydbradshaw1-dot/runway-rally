@@ -21,10 +21,16 @@ const plugin = (name) => (native ? window.Capacitor?.Plugins?.[name] : undefined
 // The phone can clear web storage when space runs low, so the app also keeps the sign-in in Preferences.
 const prefs = plugin('Preferences');
 
+// A teacher's Run playtest opens /#playtest=CODE. That tab plays a made-up student and keeps
+// everything in memory, so the teacher's own sign-in and settings on this browser stay as they are.
+const playtestCode = /^#playtest=([A-Za-z0-9_-]{20,64})$/.exec(location.hash)?.[1] || '';
+if (playtestCode) history.replaceState(null, '', location.pathname);
+
 // Inside a Brightspace iframe some browsers block storage, so fall back to memory for that visit.
 const mem = {};
 const store = {
   get(k) {
+    if (playtestCode) return mem[k] ?? null;
     try {
       return localStorage.getItem(k) ?? mem[k] ?? null;
     } catch {
@@ -33,6 +39,7 @@ const store = {
   },
   set(k, v) {
     mem[k] = v;
+    if (playtestCode) return;
     prefs?.set({ key: k, value: v }).catch(() => {});
     try {
       localStorage.setItem(k, v);
@@ -42,6 +49,7 @@ const store = {
   },
   del(k) {
     delete mem[k];
+    if (playtestCode) return;
     prefs?.remove({ key: k }).catch(() => {});
     try {
       localStorage.removeItem(k);
@@ -464,7 +472,7 @@ async function homeScreen() {
     api('/api/event', { method: 'POST', body: { area } }).catch(() => {});
     fn();
   };
-  const tile = (emoji, label, onclick, extra = '') => h('button', { class: `tile ${extra}`, onclick }, h('span', { class: 'emoji', 'aria-hidden': 'true', text: emoji }), h('span', { text: label }));
+  const tile = (emoji, label, onclick, extra = '', bot = null) => h('button', { class: `tile ${extra}`, 'data-bot': bot, onclick }, h('span', { class: 'emoji', 'aria-hidden': 'true', text: emoji }), h('span', { text: label }));
 
   // New players start with a short skills check, so practice begins at the right spot.
   const p = st.placement;
@@ -478,11 +486,12 @@ async function homeScreen() {
         h(
           'div',
           { class: 'row' },
-          h('button', { class: 'primary grow', text: p?.status === 'active' ? 'Keep going' : 'Start the check', onclick: () => startPlacement(false) }),
+          h('button', { class: 'primary grow', 'data-bot': 'check-start', text: p?.status === 'active' ? 'Keep going' : 'Start the check', onclick: () => startPlacement(false) }),
           p?.status === 'active'
             ? null
             : h('button', {
                 class: 'ghost',
+                'data-bot': 'check-later',
                 text: 'Later',
                 onclick: async () => {
                   await api('/api/placement/skip', { method: 'POST' }).catch(() => {});
@@ -513,6 +522,7 @@ async function homeScreen() {
             h('button', { class: 'primary grow', text: 'See both worlds', onclick: () => worldScreen() }),
             h('button', {
               class: 'ghost',
+              'data-bot': 'world-keep',
               text: `Keep ${worldById(curWorld()).name}`,
               onclick: async () => {
                 await api('/api/world', { method: 'POST', body: { world: curWorld() } }).catch(() => {});
@@ -528,13 +538,13 @@ async function homeScreen() {
           { class: 'card stack callout' },
           h('h3', { text: `Make your ${W('maker')} yours` }),
           h('p', { text: 'Pick a skin tone, face, eyes, hair and style. Change it anytime.' }),
-          h('button', { class: 'primary', text: 'Design my look', onclick: () => lookScreen() }),
+          h('button', { class: 'primary', 'data-bot': 'look-design', text: 'Design my look', onclick: () => lookScreen() }),
         )
       : null,
     goalCard(st.today),
     h('div', { class: 'card avatar-wrap pop' }, avatar()),
     st.commission
-      ? h('button', { class: 'primary', onclick: () => start(null), text: st.commission.fromTeacher ? `Continue ${st.commission.fromTeacher} (${st.commission.done}/${st.commission.total})` : `Continue ${W('job')} (${st.commission.done}/${st.commission.total})` })
+      ? h('button', { class: 'primary', 'data-bot': 'continue', onclick: () => start(null), text: st.commission.fromTeacher ? `Continue ${st.commission.fromTeacher} (${st.commission.done}/${st.commission.total})` : `Continue ${W('job')} (${st.commission.done}/${st.commission.total})` })
       : null,
     // the teacher's own assignments, turned into commissions (same scoring and rewards)
     state.assignments.length
@@ -551,8 +561,8 @@ async function homeScreen() {
     h(
       'div',
       { class: 'hub' },
-      ...['jewelry', 'fabric', 'runway'].map((area) => tile(...worldTile(curWorld(), area), () => start(area))),
-      tile('🎲', 'Surprise me', () => start(null)),
+      ...['jewelry', 'fabric', 'runway'].map((area) => tile(...worldTile(curWorld(), area), () => start(area), '', 'job')),
+      tile('🎲', 'Surprise me', () => start(null), '', 'job'),
       tile(...worldTile(curWorld(), 'locker'), () => open('wardrobe', () => wardrobeScreen())),
       tile('🪞', 'My look', () => lookScreen()),
       tile(worldById(curWorld()).icon, 'Switch world', () => worldScreen()),
@@ -743,6 +753,7 @@ function exampleScreen(opts = {}) {
     ),
     h('button', {
       class: 'primary',
+      'data-bot': 'now-i-try',
       text: L('Now I try', 'Ahora lo intento yo'),
       onclick: () => {
         state.story = '';
@@ -773,7 +784,7 @@ function numberPad(onChange) {
   const tap = () => {
     if (!state.busy) sounds.play('tap');
   };
-  const key = (label, k, aria) => h('button', { 'aria-label': aria || label, onclick: (e) => { tap(); press(k); if (e.detail) e.currentTarget.blur(); }, text: label });
+  const key = (label, k, aria) => h('button', { 'aria-label': aria || label, 'data-key': k, onclick: (e) => { tap(); press(k); if (e.detail) e.currentTarget.blur(); }, text: label });
   const pad = h(
     'div',
     { class: 'pad' },
@@ -784,6 +795,7 @@ function numberPad(onChange) {
     key('−', '-', 'Negative'),
     key('/', '/', 'Fraction bar'),
     h('button', {
+      'data-bot': 'clear',
       text: L('Clear', 'Borrar'),
       onclick: (e) => {
         tap();
@@ -811,6 +823,7 @@ function taskScreen() {
   const msg = h('div', { role: 'alert' });
   const lastNote = h('p', { class: 'muted small last-note', hidden: true });
   const hintBtn = h('button', {
+    'data-bot': 'hint',
     onclick: async (e) => {
       if (e.detail) e.currentTarget.blur();
       hintBtn.classList.remove('nudge');
@@ -847,6 +860,7 @@ function taskScreen() {
   };
   const check = h('button', {
     class: 'primary',
+    'data-bot': 'check',
     text: L('Check', 'Revisar'),
     onclick: async () => {
       if (!state.input || state.busy) return;
@@ -883,6 +897,7 @@ function taskScreen() {
   const speak = speakButton(t.prompt, t.es?.prompt);
   const watch = h('button', {
     class: 'ghost',
+    'data-bot': 'watch',
     text: L('👀 Watch one first', '👀 Mira un ejemplo'),
     onclick: async (e) => {
       if (state.busy) return;
@@ -977,8 +992,8 @@ function placementScreen() {
       msg.replaceChildren(h('div', { class: 'feedback try', text: e.message }));
     }
   };
-  const done = h('button', { class: 'primary', text: L('Next', 'Siguiente'), onclick: () => send(false) });
-  const notSure = h('button', { text: L('Not sure yet', 'Todavía no sé'), onclick: () => send(true) });
+  const done = h('button', { class: 'primary', 'data-bot': 'placement-next', text: L('Next', 'Siguiente'), onclick: () => send(false) });
+  const notSure = h('button', { 'data-bot': 'placement-skip', text: L('Not sure yet', 'Todavía no sé'), onclick: () => send(true) });
   done.style.flex = '1';
   notSure.style.flex = '1';
   const formTip = t.requireFraction ? L('Answer as a fraction, like 3/4.', 'Responde con una fracción, como 3/4.') : null;
@@ -1007,7 +1022,7 @@ function placementDoneScreen(summary) {
     h('div', { class: 'center stack pop' }, h('h2', { text: 'Skills check done!' }), h('p', { class: 'muted', text: 'Practice now starts right where it helps most.' })),
     summary.strong.length ? h('div', { class: 'card stack' }, h('h3', { text: 'Already strong' }), list(summary.strong)) : null,
     summary.startingWith.length ? h('div', { class: 'card stack' }, h('h3', { text: 'Starting with' }), list(summary.startingWith)) : null,
-    h('button', { class: 'primary', text: `Go to the ${W('place')}`, onclick: homeScreen }),
+    h('button', { class: 'primary', 'data-bot': 'placement-done', text: `Go to the ${W('place')}`, onclick: homeScreen }),
   );
 }
 
@@ -1080,6 +1095,7 @@ function resultScreen(r) {
   if (r.unlocked.length) nodes.push(h('div', { class: 'card avatar-wrap' }, avatar()));
   const next = h('button', {
     class: 'primary',
+    'data-bot': 'next',
     text: r.commissionComplete ? (r.reward ? L(`See your new ${W('piece')}`, curWorld() === 'build' ? 'Ver tu equipo nuevo' : 'Ver tu pieza nueva') : L('See how you did', 'Ver cómo te fue')) : L('Next', 'Siguiente'),
     onclick: () => {
       state.busy = false;
@@ -1108,7 +1124,7 @@ function resultScreen(r) {
 function rewardScreen(r) {
   const after = () => (r.sessionDone ? wrapScreen(r.sessionDone) : homeScreen());
   const score = r.score ? h('p', { class: 'muted', text: `${r.score.correct} of ${r.score.total} right` }) : null;
-  const done = h('button', { class: 'primary', text: r.sessionDone ? 'Next' : `Back to the ${W('place')}`, onclick: after });
+  const done = h('button', { class: 'primary', 'data-bot': 'reward-done', text: r.sessionDone ? 'Next' : `Back to the ${W('place')}`, onclick: after });
   const header = h('div', { class: 'center stack' }, h('h2', { text: r.reward ? `${W('Job')} complete!` : `${W('Job')} complete` }), score, r.bonusThread ? h('p', { class: 'reward', text: `Bonus: ${plusCurrency(r.bonusThread, false)} for great work` }) : null);
   if (!r.reward) {
     const body = r.allCollected
@@ -1192,7 +1208,7 @@ function wrapScreen(d) {
       h('p', { text: `Today: ${d.answered} problems, ${d.correct} right, about ${Math.max(1, d.minutes)} minutes.` }),
       h('p', { class: 'muted', text: 'Your brain keeps building these skills after you stop. A little every day beats a lot at once. See you tomorrow!' }),
     ),
-    h('button', { class: 'primary', text: `Back to the ${W('place')}`, onclick: homeScreen }),
+    h('button', { class: 'primary', 'data-bot': 'wrap-done', text: `Back to the ${W('place')}`, onclick: homeScreen }),
   );
 }
 
@@ -1368,6 +1384,7 @@ function lookScreen({ tab = 'skin' } = {}) {
 
   const save = h('button', {
     class: 'primary grow',
+    'data-bot': 'save-look',
     text: 'Save my look',
     onclick: async () => {
       if (state.busy) return;
@@ -1533,7 +1550,32 @@ if (!native && 'serviceWorker' in navigator) navigator.serviceWorker.register('/
       /* no saved sign-in */
     }
   }
+  if (playtestCode) return startPlaytest();
   applyWorld();
   if (state.token) homeScreen();
   else loginScreen();
 })();
+
+// Run playtest: claim the one-time link for a made-up student, then let it play on screen (playtest.js).
+async function startPlaytest() {
+  document.title = 'Runway Rally playtest';
+  try {
+    const r = await api('/api/playtest/claim', { method: 'POST', body: { code: playtestCode } });
+    state.token = r.token;
+    mem.rr_token = r.token;
+  } catch (e) {
+    return show(
+      h(
+        'div',
+        { class: 'card stack' },
+        h('h2', { text: 'This playtest link has run out' }),
+        h('p', { text: 'Each playtest link works once, for 10 minutes. Go back to the teacher console and press Run playtest again.' }),
+        h('p', { class: 'muted small', text: e.message }),
+      ),
+    );
+  }
+  applyWorld();
+  const { runPlaytest } = await import('./playtest.js');
+  runPlaytest({ state, app, h, home: homeScreen });
+  homeScreen();
+}
