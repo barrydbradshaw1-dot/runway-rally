@@ -73,6 +73,8 @@ test('the welcome page has no inline scripts, styles, forms or text boxes, and c
     assert.deepEqual(demo.match(/fetch\('[^']*'/g), ["fetch('/api/public/playtest'"]);
     assert.ok(!/XMLHttpRequest|sessionStorage|sendBeacon|setItem|removeItem|clear\(/.test(demo), 'demo.js stores something');
     assert.ok(demo.includes("localStorage.getItem('rr_token')"));
+    // the playtest opens in its own tab, opened during the click so it isn't blocked as a pop-up
+    assert.ok(demo.includes("window.open('', '_blank')") && demo.includes('tab.location.replace(out.url)'));
     assert.ok(page.includes('src="/welcome/demo.js"') && page.includes('id="watch"') && page.includes('id="student-link"'));
   } finally {
     server.close();

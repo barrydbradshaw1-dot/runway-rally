@@ -60,8 +60,8 @@ export function runPlaytest({ state, app, h }) {
   }
   const forVisitor = (text) => {
     if (!visitor) return text;
-    if (text.startsWith('Playtest done.')) return "Playtest done. That's what students see. Press Play another job to keep watching, or go back to the welcome page.";
-    if (/teacher console/.test(text)) return 'The playtest ended. Go back to the welcome page to start a new one.';
+    if (text.startsWith('Playtest done.')) return "Playtest done. That's what students see. Press Play another job to keep watching, or close this tab to go back to the welcome page.";
+    if (/teacher console/.test(text)) return 'The playtest ended. Close this tab and press Watch a playtest on the welcome page to start a new one.';
     return text;
   };
 
