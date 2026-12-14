@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { createApp } from '../src/server.js';
 import { MemoryStore } from '../src/store.js';
 
-// The welcome page at /welcome/: static, works without JavaScript, and follows the site's
-// content security policy (no inline scripts or styles). The game itself stays at /.
+// The welcome page at /welcome/: works without JavaScript and follows the site's content security
+// policy (no inline scripts or styles). The game itself is still what / serves; front-door.js sends a
+// visitor who only typed the main address to /welcome/ (see welcome-front-door.test.js).
 async function boot() {
   const store = new MemoryStore();
   await store.init();
@@ -39,27 +40,34 @@ test('the welcome page sends students to the game and teachers to sign-up, with 
   const { server, call } = await boot();
   try {
     const page = (await call('/welcome/')).text;
-    for (const href of ['href="/"', 'href="/teachers/"', 'href="/faq/"', 'href="/support/"', 'href="/privacy/"']) assert.ok(page.includes(href), href);
+    for (const href of ['href="/#play"', 'href="/teachers/"', 'href="/faq/"', 'href="/support/"', 'href="/privacy/"']) assert.ok(page.includes(href), href);
     // the student game is still what / serves
     const root = (await call('/')).text;
     assert.ok(root.includes('/app.js'));
+    assert.ok(root.includes('/front-door.js'));
     assert.ok(!root.includes('welcome.js'));
   } finally {
     server.close();
   }
 });
 
-test('the welcome page has no inline scripts, styles or forms, and collects nothing', async () => {
+test('the welcome page has no inline scripts, styles, forms or text boxes, and collects nothing', async () => {
   const { server, call } = await boot();
   try {
     const page = (await call('/welcome/')).text;
     assert.ok(!/<script(?![^>]*\bsrc=)[^>]*>/i.test(page), 'inline script');
     assert.ok(!/\sstyle=/i.test(page), 'inline style attribute');
     assert.ok(!/<style/i.test(page), 'style element');
-    assert.ok(!/<form|<input/i.test(page), 'form');
+    assert.ok(!/<form|<input|<textarea/i.test(page), 'form');
     const js = (await call('/welcome/welcome.js')).text;
     assert.ok(!/fetch\(|XMLHttpRequest|localStorage|sessionStorage|sendBeacon/.test(js), 'welcome.js sends or stores something');
     assert.ok(js.includes('prefers-reduced-motion'));
+    // the picker only reads the public school lists, and stores nothing
+    const picker = (await call('/welcome/picker.js')).text;
+    assert.ok(!/XMLHttpRequest|localStorage|sessionStorage|sendBeacon|method:/.test(picker), 'picker.js sends or stores something');
+    const asks = picker.match(/get\(`[^`]*`\)/g) || [];
+    assert.equal(asks.length, 2);
+    for (const a of asks) assert.ok(a.startsWith('get(`/api/public/'), a);
   } finally {
     server.close();
   }

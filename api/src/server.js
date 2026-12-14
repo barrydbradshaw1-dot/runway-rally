@@ -35,6 +35,7 @@ import {
   setLook,
 } from './logic.js';
 import { createProspects, buildPitch } from './prospects.js';
+import { publicCoverage, fillWelcome, stateStandards, knownState } from './welcome.js';
 import { STATES, STATE_BY_CODE } from './states.js';
 import { standardsFor, standardsBrief } from './standards.js';
 import { cleanWorld, DEFAULT_WORLD, WORLD_IDS } from '../../web/worlds.js';
@@ -756,6 +757,37 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       if (!id) throw new HttpError(400, "that unsubscribe link isn't right. Reply to any of our emails and we'll take you off");
       if (await store.setTeacherUpdates(id, false)) await store.addAudit(`teacher:${id}`, 'email_unsubscribe', {});
       return send(res, 200, { ok: true });
+    }
+
+    // ----- the welcome page's picker and coverage counts (public NCES directory facts only) -----
+    //   GET /api/public/coverage                         states, districts, schools and skills covered
+    //   GET /api/public/states/GA                        one state's districts and what its classes see
+    //   GET /api/public/states/GA/districts/ID/schools   one district's schools
+    if (path.startsWith('/api/public/')) {
+      if (method !== 'GET') throw new HttpError(405, 'method not allowed');
+      if (limited('public:' + clientIp(req), 60)) throw new HttpError(429, 'too many requests, wait a minute');
+      const cache = { 'cache-control': 'public, max-age=3600' };
+      if (path === '/api/public/coverage') {
+        const { list, ...cov } = await publicCoverage(prospects);
+        return send(res, 200, { ...cov, statesList: list }, cache);
+      }
+      const ms = /^\/api\/public\/states\/([A-Za-z]{2})$/.exec(path);
+      const md = /^\/api\/public\/states\/([A-Za-z]{2})\/districts\/(\d{5,12})\/schools$/.exec(path);
+      const code = (ms || md)?.[1]?.toUpperCase();
+      if (!code) throw new HttpError(404, 'not found');
+      if (!knownState(code)) throw new HttpError(404, 'unknown state');
+      const st = await prospects.state(code);
+      if (ms) {
+        const districts = (st?.districts || []).map((d) => ({ id: String(d.id), name: d.name, city: d.city || null })).sort((a, b) => a.name.localeCompare(b.name));
+        return send(res, 200, { state: code, stateName: STATE_BY_CODE[code].name, standards: stateStandards(code), districts }, cache);
+      }
+      const district = (st?.districts || []).find((d) => String(d.id) === md[2]);
+      if (!district) throw new HttpError(404, 'unknown district');
+      const schools = (st.schools || [])
+        .filter((x) => String(x.district) === md[2])
+        .map((x) => ({ id: String(x.id), name: x.name, city: x.city || null, grades: x.grades || null, middle: Boolean(x.middle) }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      return send(res, 200, { state: code, district: { id: String(district.id), name: district.name }, schools }, cache);
     }
 
     // ----- support form (public): emails SUPPORT_EMAIL with the sender as reply-to, and keeps nothing -----
@@ -1954,6 +1986,7 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
   }
 
   // ---------------- static files ----------------
+  const welcomePage = join(webDir, 'welcome', 'index.html');
   async function serveStatic(req, res, url) {
     if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'method not allowed');
     let rel = decodeURIComponent(url.pathname);
@@ -1976,6 +2009,9 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
     const ext = extname(target);
     // pages are written with the default support address; SUPPORT_EMAIL replaces it everywhere
     if (ext === '.html' && mail.supportEmail !== DEFAULT_SUPPORT_EMAIL) data = Buffer.from(data.toString('utf8').replaceAll(DEFAULT_SUPPORT_EMAIL, mail.supportEmail));
+    // the welcome page's coverage counts and state list come from the school data, filled in here so
+    // they show without JavaScript
+    if (target === welcomePage) data = Buffer.from(fillWelcome(data.toString('utf8'), await publicCoverage(prospects)));
     const noCache = target.endsWith('index.html') || target.endsWith('sw.js');
     res.writeHead(200, {
       'content-type': MIME[ext] || 'application/octet-stream',

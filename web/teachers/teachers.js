@@ -34,11 +34,24 @@ async function post(path, body) {
 const m = /^#(confirm|newkey|unsub)=([A-Za-z0-9_.-]{10,200})$/.exec(location.hash);
 const lost = location.hash === '#lost';
 if (m) history.replaceState(null, '', location.pathname);
+// "Get a free teacher key for this school" on the welcome page fills in the school's name
+let pickedSchool = '';
+{
+  const sm = /^#school=(.{1,300})$/.exec(location.hash);
+  if (sm) {
+    try {
+      pickedSchool = decodeURIComponent(sm[1]).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 100);
+    } catch {
+      pickedSchool = '';
+    }
+    history.replaceState(null, '', location.pathname);
+  }
+}
 
 function requestForm() {
   const started = Date.now();
   const name = h('input', { type: 'text', maxlength: 60, autocomplete: 'name', required: true });
-  const school = h('input', { type: 'text', maxlength: 100, autocomplete: 'organization', required: true });
+  const school = h('input', { type: 'text', maxlength: 100, autocomplete: 'organization', required: true, value: pickedSchool || undefined });
   const email = h('input', { type: 'email', maxlength: 254, autocomplete: 'email', required: true, placeholder: 'you@yourschool.org' });
   const grade = h('select', { required: true }, h('option', { value: '', text: 'Pick one' }), ['5', '6', '7', '8'].map((g) => h('option', { value: g, text: `Grade ${g}` })), h('option', { value: 'Other', text: 'Other' }));
   const teacher = h('input', { type: 'checkbox', required: true });
