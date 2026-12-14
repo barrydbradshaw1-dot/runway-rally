@@ -5,7 +5,9 @@
 // and a solved example. It plays in the class the teacher picked: the sample class, or one of theirs.
 // It starts with a look, a world and the skills check put off, so it goes straight into a job.
 
-const JOBS_TO_PLAY = 1; // about two minutes; "Play another job" plays one more
+// A teacher's playtest keeps playing job after job until they press Stop. A visitor on the welcome page
+// gets a break after VISITOR_JOBS, so a tab left open there does not play all night; Keep playing goes on.
+const VISITOR_JOBS = 10;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function runPlaytest({ state, app, h, sample = true, className = null, sound = null }) {
@@ -20,7 +22,6 @@ export function runPlaytest({ state, app, h, sample = true, className = null, so
   let speed = 1;
   let lastSaid = '';
   let jobsDone = 0;
-  let target = JOBS_TO_PLAY;
   let problems = 0;
   const plans = new Map(); // task id -> { steps, i }
   const reduceMotion = Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
@@ -44,7 +45,7 @@ export function runPlaytest({ state, app, h, sample = true, className = null, so
     soundBtn.classList.toggle('pt-attn', !heard);
   }
   soundLabel();
-  const moreBtn = h('button', { class: 'pt-btn pt-more', type: 'button', text: 'Play another job', hidden: true });
+  const moreBtn = h('button', { class: 'pt-btn pt-more', type: 'button', text: 'Keep playing', hidden: true });
   const bar = h(
     'div',
     { class: 'playtest-bar', role: 'region', 'aria-label': 'Playtest' },
@@ -93,9 +94,12 @@ export function runPlaytest({ state, app, h, sample = true, className = null, so
   }
   slowBtn.addEventListener('click', () => setSpeed(speed - 1));
   speedBtn.addEventListener('click', () => setSpeed(speed + 1));
-  stopBtn.addEventListener('click', () => finish('Stopped. You can play from here yourself, or close this tab.'));
+  stopBtn.addEventListener('click', () => {
+    const name = state.student?.nickname || 'The playtest student';
+    finish(`Stopped after ${jobsDone} ${jobsDone === 1 ? 'job' : 'jobs'}. ${name} is in ${where} in the teacher console, with this progress. Press Keep playing to go on, or close this tab.`);
+  });
   moreBtn.addEventListener('click', () => {
-    target = jobsDone + 1;
+    breakAt = jobsDone + VISITOR_JOBS;
     stopped = false;
     moreBtn.hidden = true;
     for (const b of [pauseBtn, slowBtn, speedNow, speedBtn, stopBtn]) b.hidden = false;
@@ -111,11 +115,13 @@ export function runPlaytest({ state, app, h, sample = true, className = null, so
   }
   const forVisitor = (text) => {
     if (!visitor) return text;
-    if (text.startsWith('Playtest done.')) return "Playtest done. That's what students see. Press Play another job to keep watching, or close this tab to go back to the welcome page.";
+    if (text.startsWith('Stopped after')) return "Stopped. That's what students see. Press Keep playing to keep watching, or close this tab to go back to the welcome page.";
+    if (text.startsWith('Taking a break')) return text;
     if (/teacher console/.test(text)) return 'The playtest ended. Close this tab and press Watch a playtest on the welcome page to start a new one.';
     return text;
   };
 
+  let breakAt = VISITOR_JOBS;
   function say(text) {
     lastSaid = text;
     caption.textContent = paused ? 'Paused. You can look around, then press Resume.' : text;
@@ -189,7 +195,7 @@ export function runPlaytest({ state, app, h, sample = true, className = null, so
     const plan = plans.get(t.id);
     const step = plan.steps[plan.i] || 'right';
     plan.i += 1;
-    if (step === 'skip') return finish('This made-up student has no answer to type. Press Play another job to try again.');
+    if (step === 'skip') return finish('This made-up student has no answer to type. Press Keep playing to try again.');
     if (step === 'hint') {
       say('Reading the problem… stuck, so asking for a hint.');
       await wait(1800);
@@ -299,9 +305,8 @@ export function runPlaytest({ state, app, h, sample = true, className = null, so
     }
     const job = bot('continue') || app.querySelector('[data-bot="job"]');
     if (job) {
-      if (jobsDone >= target) {
-        const name = state.student?.nickname || 'the playtest student';
-        return finish(`Playtest done. ${name} is in ${where} in the teacher console, with this progress. You can close this tab.`);
+      if (visitor && jobsDone >= breakAt) {
+        return finish(`Taking a break after ${jobsDone} jobs. Press Keep playing to keep watching, or close this tab to go back to the welcome page.`);
       }
       say(jobsDone ? 'Starting another job.' : 'Starting a job.');
       await wait(jobsDone ? 2000 : 600);
@@ -309,7 +314,8 @@ export function runPlaytest({ state, app, h, sample = true, className = null, so
       return tap(bot('continue') || jobs[Math.floor(Math.random() * jobs.length)]);
     }
     if (app.querySelector('form')) return finish('The playtest sign-in ended. Press Run playtest in the teacher console to start a new one.');
-    return wait(300);
+    await wait(300);
+    return 'idle';
   }
 
   let running = false;
@@ -317,8 +323,11 @@ export function runPlaytest({ state, app, h, sample = true, className = null, so
     if (running) return;
     running = true;
     try {
-      for (let guard = 0; guard < 2000 && !stopped; guard++) {
-        await act();
+      // plays until Stop; if nothing on screen is anything it knows how to press for a while, it stops
+      let idle = 0;
+      while (!stopped) {
+        idle = (await act()) === 'idle' ? idle + 1 : 0;
+        if (idle > 120) return finish('The playtest got stuck on this screen and stopped. Press Keep playing to try again.');
         await wait(200);
       }
     } catch (e) {
