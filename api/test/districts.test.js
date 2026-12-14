@@ -158,7 +158,8 @@ test('the owner picks a state, then a district from that state\'s list', () =>
     assert.deepEqual(ga.json.districts.map((d) => d.name), [...ga.json.districts.map((d) => d.name)].sort((a, b) => a.localeCompare(b)), 'sorted by name');
     assert.equal((await call('/api/admin/district-choices/ZZ', { headers: OWNER })).status, 404);
     const t = await call('/api/admin/teachers', { method: 'POST', headers: OWNER, body: { name: 'Mr Ito' } });
-    assert.equal((await call('/api/admin/district-choices/GA', { headers: { 'x-admin-token': t.json.key } })).status, 403, 'owner only');
+    assert.equal((await call('/api/admin/district-choices/GA', { headers: { 'x-admin-token': t.json.key } })).status, 200, 'teachers can read the lists too, to pick their own');
+    assert.equal((await call('/api/admin/district-choices/GA')).status, 403, 'not without a key');
 
     const made = await call('/api/admin/districts', { method: 'POST', headers: OWNER, body: { name: 'Gwinnett County Public Schools', state: 'ga', ncesId: gwinnett.id } });
     assert.equal(made.status, 201);
@@ -300,4 +301,72 @@ test("teachers and families see the district's state standard codes", () =>
     const key = (await call('/api/progress-link', { method: 'POST', token: s.token })).json.path.split('#k=')[1];
     const p = (await call('/api/progress', { headers: { 'x-progress-key': key } })).json;
     assert.equal(p.standards.prefix, 'CCSS');
+  }));
+
+test('a teacher picks her own state and district for a class, and the codes follow', () =>
+  withApp(async ({ call }) => {
+    const t = await call('/api/admin/teachers', { method: 'POST', headers: OWNER, body: { name: 'Ms Rivera' } });
+    const T = { 'x-admin-token': t.json.key };
+    const cls = (await call('/api/admin/classes', { method: 'POST', headers: T, body: { name: 'Period 4', agree: true } })).json.class;
+    const info = async (code = cls.code) => (await call(`/api/admin/class/${code}`, { headers: T })).json;
+    let c = await info();
+    assert.equal(c.standards.prefix, 'GA', 'nothing picked: Georgia');
+    assert.equal(c.standardsChoice.state, null);
+    assert.equal(c.standardsChoice.states.length, 51, 'all 50 states and DC');
+
+    const ca = (await call('/api/admin/district-choices/CA', { headers: T })).json;
+    const abc = ca.districts.find((d) => d.name === 'ABC Unified');
+    assert.ok(abc);
+    const set = await call(`/api/admin/class/${cls.code}`, { method: 'PATCH', headers: T, body: { standardsState: 'ca', standardsDistrict: abc.id } });
+    assert.equal(set.status, 200);
+    c = await info();
+    assert.equal(c.standards.prefix, 'CCSS');
+    assert.equal(c.standards.stateName, 'California');
+    assert.deepEqual(c.skillInfo.ratio.codes, ['6.RP.A.1']);
+    assert.deepEqual(c.standardsChoice, { ...c.standardsChoice, state: 'CA', district: { id: abc.id, name: 'ABC Unified' }, from: 'class' });
+
+    // then her school, from that district's list
+    const schools = await call(`/api/admin/district-choices/CA/${abc.id}/schools`, { headers: T });
+    assert.equal(schools.status, 200);
+    assert.ok(schools.json.schools.length > 5, 'ABC Unified has its schools listed');
+    assert.ok(schools.json.schools.every((x) => /^\d+$/.test(x.id) && x.name));
+    const school = schools.json.schools[0];
+    assert.equal((await call(`/api/admin/class/${cls.code}`, { method: 'PATCH', headers: T, body: { standardsSchool: school.id } })).status, 200);
+    assert.deepEqual((await info()).standardsChoice.school, { id: school.id, name: school.name });
+    assert.equal((await call(`/api/admin/district-choices/CA/${abc.id}/schools`)).status, 403, 'not without a key');
+    assert.equal((await call('/api/admin/district-choices/CA/9999999/schools', { headers: T })).status, 404);
+    const gaSchool = (await call('/api/admin/district-choices/GA', { headers: T })).json.districts[0];
+    const gaList = (await call(`/api/admin/district-choices/GA/${gaSchool.id}/schools`, { headers: T })).json.schools;
+    if (gaList.length) assert.equal((await call(`/api/admin/class/${cls.code}`, { method: 'PATCH', headers: T, body: { standardsSchool: gaList[0].id } })).status, 400, 'a school outside her district');
+
+    // students and families see the same codes
+    const s = (await call('/api/session', { method: 'POST', body: { classCode: cls.code, nickname: 'Comet' } })).json;
+    const key = (await call('/api/progress-link', { method: 'POST', token: s.token })).json.path.split('#k=')[1];
+    assert.equal((await call('/api/progress', { headers: { 'x-progress-key': key } })).json.standards.prefix, 'CCSS');
+
+    // bad picks are refused
+    assert.equal((await call(`/api/admin/class/${cls.code}`, { method: 'PATCH', headers: T, body: { standardsState: 'ZZ' } })).status, 400);
+    const ga = (await call('/api/admin/district-choices/GA', { headers: T })).json.districts[0];
+    assert.equal((await call(`/api/admin/class/${cls.code}`, { method: 'PATCH', headers: T, body: { standardsDistrict: ga.id } })).status, 400, 'a Georgia district for a California class');
+
+    // her next class starts with the same pick
+    const next = (await call('/api/admin/classes', { method: 'POST', headers: T, body: { name: 'Period 5', agree: true } })).json.class;
+    c = await info(next.code);
+    assert.equal(c.standardsChoice.state, 'CA');
+    assert.equal(c.standardsChoice.district.name, 'ABC Unified');
+    assert.equal(c.standardsChoice.school.name, school.name);
+
+    // a district the owner set wins over the teacher's pick
+    const d = (await call('/api/admin/districts', { method: 'POST', headers: OWNER, body: { name: 'Texas ISD', state: 'TX' } })).json.district;
+    await call(`/api/admin/class/${cls.code}`, { method: 'PATCH', headers: OWNER, body: { districtId: d.id } });
+    c = await info();
+    assert.equal(c.standards.stateName, 'Texas');
+    assert.equal(c.standardsChoice.from, 'district');
+
+    // clearing the pick goes back to Georgia
+    await call(`/api/admin/class/${next.code}`, { method: 'PATCH', headers: T, body: { standardsState: null } });
+    c = await info(next.code);
+    assert.equal(c.standards.prefix, 'GA');
+    assert.equal(c.standardsChoice.district, null);
+    assert.equal(c.standardsChoice.school, null);
   }));

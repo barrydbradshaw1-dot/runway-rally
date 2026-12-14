@@ -400,6 +400,9 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       spanishFirst: district?.language === 'es',
       // the game world new students start in (each student can switch; see web/worlds.js)
       world: cleanWorld(cls?.world) || DEFAULT_WORLD,
+      // whose standard codes to show: the district's state wins; otherwise the state the teacher picked for the class
+      standardsState: district?.state || cleanStateCode(cls?.standardsState) || null,
+      standardsFrom: district?.state ? 'district' : cleanStateCode(cls?.standardsState) ? 'class' : null,
       district: district
         ? {
             id: district.id,
@@ -414,9 +417,10 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         : null,
     };
   }
+  const cleanStateCode = (v) => (typeof v === 'string' && STATE_BY_CODE[v.toUpperCase()] ? v.toUpperCase() : null);
   const allowForStudent = async (s) => allowFor(s?.classCode ? await store.getClass(s.classCode) : null);
   // the codes shown beside each skill: the district's state's, or Georgia's when it has none
-  const standardsOf = (allow) => standardsFor(allow?.district?.state || null);
+  const standardsOf = (allow) => standardsFor(allow?.standardsState || null);
   const skillInfoFor = (std) => Object.fromEntries(Object.entries(CATALOG.skillInfo).map(([id, x]) => [id, { ...x, standard: std.skills[id].standard, codes: std.skills[id].codes, grade: std.skills[id].grade }]));
   // Spanish first for one student: the teacher's own choice for that student when they made one,
   // otherwise on when the teacher turned it on before or the student's district is Spanish first.
@@ -442,6 +446,25 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
     if (raw === null || raw === '') return null;
     if (typeof raw !== 'string' || !UUID.test(raw) || !(await store.getDistrict(raw))) throw new HttpError(400, 'unknown district');
     return raw;
+  }
+  // A district a teacher picked from a state's NCES list, kept as { id, name }. null clears it.
+  async function cleanNcesDistrict(stateCode, raw) {
+    if (raw === undefined || raw === null || raw === '') return null;
+    const id = String(typeof raw === 'object' ? raw.id : raw);
+    if (!/^\d{5,12}$/.test(id)) throw new HttpError(400, "district should be the district's NCES number");
+    const found = ((await prospects.state(stateCode))?.districts || []).find((d) => String(d.id) === id);
+    if (!found) throw new HttpError(400, `that district is not on ${STATE_BY_CODE[stateCode].name}'s list`);
+    return { id, name: found.name };
+  }
+  // A school a teacher picked from her district's NCES list, kept as { id, name }. null clears it.
+  async function cleanNcesSchool(stateCode, districtId, raw) {
+    if (raw === undefined || raw === null || raw === '') return null;
+    if (!districtId) throw new HttpError(400, 'pick a district first');
+    const id = String(typeof raw === 'object' ? raw.id : raw);
+    if (!/^\d{8,14}$/.test(id)) throw new HttpError(400, "school should be the school's NCES number");
+    const found = ((await prospects.state(stateCode))?.schools || []).find((x) => String(x.id) === id && String(x.district) === String(districtId));
+    if (!found) throw new HttpError(400, 'that school is not on the district\'s list');
+    return { id, name: found.name };
   }
   // What the owner may set on a district. Anything left out stays as it is.
   const MAX_KEEP_DAYS = 3650;
@@ -1089,6 +1112,14 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         skills: CATALOG.skills,
         skillInfo: skillInfoFor(std),
         standards: standardsBrief(std),
+        // the state and district picker in the class's Manage panel
+        standardsChoice: {
+          state: cleanStateCode(cls?.standardsState),
+          district: cls?.standardsDistrict || null,
+          school: cls?.standardsSchool || null,
+          from: allow.standardsFrom,
+          states: STATES.map((x) => ({ code: x.code, name: x.name })),
+        },
         students: classSummary(withSpanishFirst(list, allow), { now: clock(), tz: tzOf(req) }),
         assignments: (cls?.assignments || []).map(assignmentOut),
         // photos: reading a photo works for this class; offBy: the district that turned it off
@@ -1203,6 +1234,23 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         requireOwner(who);
         patch.districtId = await cleanDistrictId(body.districtId);
       }
+      // the teacher's own state and district for this class, for the standard codes shown (a district the owner set wins)
+      if (body.standardsState !== undefined) {
+        const st = body.standardsState === null || body.standardsState === '' ? null : cleanStateCode(body.standardsState);
+        if (body.standardsState && !st) throw new HttpError(400, 'unknown state');
+        patch.standardsState = st;
+        patch.standardsDistrict = st ? await cleanNcesDistrict(st, body.standardsDistrict) : null;
+        patch.standardsSchool = st ? await cleanNcesSchool(st, patch.standardsDistrict?.id, body.standardsSchool) : null;
+      } else if (body.standardsDistrict !== undefined) {
+        const st = cleanStateCode(cls.standardsState);
+        if (!st) throw new HttpError(400, 'pick a state first');
+        patch.standardsDistrict = await cleanNcesDistrict(st, body.standardsDistrict);
+        patch.standardsSchool = await cleanNcesSchool(st, patch.standardsDistrict?.id, body.standardsSchool);
+      } else if (body.standardsSchool !== undefined) {
+        const st = cleanStateCode(cls.standardsState);
+        if (!st) throw new HttpError(400, 'pick a state first');
+        patch.standardsSchool = await cleanNcesSchool(st, cls.standardsDistrict?.id, body.standardsSchool);
+      }
       if (body.agree === true) patch.authorization = authorization(who);
       if (body.name !== undefined) patch.name = cleanName(body.name) || cls.name;
       if (body.endsOn !== undefined) {
@@ -1211,6 +1259,10 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       }
       if (who.role === 'owner' && body.teacherId !== undefined) patch.teacherId = body.teacherId && UUID.test(body.teacherId) ? body.teacherId : null;
       const saved = await store.upsertClass(code, patch);
+      if ('standardsState' in patch || 'standardsDistrict' in patch || 'standardsSchool' in patch) {
+        const district = 'standardsDistrict' in patch ? patch.standardsDistrict : cls.standardsDistrict;
+        await store.addAudit(actorOf(who), 'class_standards', { classCode: code, state: patch.standardsState ?? cls.standardsState ?? null, ncesId: district?.id ?? null, schoolId: patch.standardsSchool?.id ?? null });
+      }
       for (const k of ['familyLinks', 'selfDelete', 'districtId']) {
         if (k in patch) await store.addAudit(actorOf(who), k === 'districtId' ? 'class_district' : `class_${k}`, { classCode: code, ...(k === 'districtId' ? { districtId: patch[k] } : { on: patch[k] }) });
       }
@@ -1287,7 +1339,14 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         // a class goes into the district the owner picks, or else its teacher's district
         let districtId = who.role === 'owner' && body.districtId ? await cleanDistrictId(body.districtId) : null;
         if (!districtId && teacherId) districtId = (await store.getTeacher(teacherId))?.districtId || null;
-        const data = { kind: 'manual', name, endsOn, joinOpen: true, authorization: authorization(who), createdAt: new Date(clock()).toISOString(), ...(teacherId ? { teacherId } : {}), ...(districtId ? { districtId } : {}) };
+        // a teacher's new class starts with the state and district they picked for their newest class
+        let pickedStandards = null;
+        if (!districtId && teacherId) {
+          const mine = (await store.listClasses({ teacherId })).filter((c) => cleanStateCode(c.standardsState));
+          mine.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+          if (mine[0]) pickedStandards = { standardsState: cleanStateCode(mine[0].standardsState), standardsDistrict: mine[0].standardsDistrict || null, standardsSchool: mine[0].standardsSchool || null };
+        }
+        const data = { kind: 'manual', name, endsOn, joinOpen: true, authorization: authorization(who), createdAt: new Date(clock()).toISOString(), ...(teacherId ? { teacherId } : {}), ...(districtId ? { districtId } : {}), ...(pickedStandards || {}) };
         // the owner may register a code students already use (classes made before teacher logins)
         if (who.role === 'owner' && body.code) {
           const code = cleanClassCode(body.code);
@@ -1305,12 +1364,31 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
       throw new HttpError(405, 'method not allowed');
     }
 
+    // ----- one district's schools, for a teacher's school dropdown (public NCES data) -----
+    {
+      const m = /^\/api\/admin\/district-choices\/([A-Za-z]{2})\/(\d{5,12})\/schools$/.exec(path);
+      if (m && method === 'GET') {
+        if (limited('admin:' + clientIp(req), 30)) throw new HttpError(429, 'too many attempts, wait a minute');
+        await requireTeacher(req);
+        const code = m[1].toUpperCase();
+        if (!STATE_BY_CODE[code]) throw new HttpError(404, 'unknown state');
+        const st = await prospects.state(code);
+        const district = (st?.districts || []).find((d) => String(d.id) === m[2]);
+        if (!district) throw new HttpError(404, 'unknown district');
+        const schools = (st.schools || [])
+          .filter((x) => String(x.district) === m[2])
+          .map((x) => ({ id: String(x.id), name: x.name, city: x.city || null, grades: x.grades || null }))
+          .sort((a, b) => a.name.localeCompare(b.name));
+        return send(res, 200, { state: code, district: { id: String(district.id), name: district.name }, schools });
+      }
+    }
+
     // ----- the state and district dropdowns when the owner adds a district -----
     {
       const m = /^\/api\/admin\/district-choices\/([A-Za-z]{2})$/.exec(path);
       if (m && method === 'GET') {
         if (limited('admin:' + clientIp(req), 30)) throw new HttpError(429, 'too many attempts, wait a minute');
-        requireOwner(await requireTeacher(req));
+        await requireTeacher(req); // public NCES data: teachers pick their own district for a class's standards
         const code = m[1].toUpperCase();
         if (!STATE_BY_CODE[code]) throw new HttpError(404, 'unknown state');
         const st = await prospects.state(code);

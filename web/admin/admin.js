@@ -730,6 +730,71 @@ function managePanel() {
   );
 }
 
+// ---------- the state and district whose standard codes this class shows ----------
+// A teacher picks her state (all 50 and DC) and, if she likes, her district from the NCES list. The codes
+// beside each skill, weekly reports and family pages switch to that state's. A district the owner set wins.
+function standardsPanel() {
+  const { classCode, standards, standardsChoice: pick, kind } = state.data;
+  if (!pick || kind === 'unregistered') return null;
+  const now = standards?.name ? `Codes shown now: ${standards.name}${standards.mapped === 'common-core' ? ' (shown as Common Core codes, which can be numbered differently)' : standards.mapped === 'none' ? ' (skill names only, until we match its codes)' : ''}.` : '';
+  if (pick.from === 'district') {
+    return h('section', { class: 'panel', 'aria-labelledby': 'st-h' }, h('h2', { id: 'st-h', text: 'State standards' }), h('p', { class: 'muted', text: `${state.data.allow?.district?.name || 'Your district'} sets the state for this class. ${now}` }));
+  }
+  const msg = h('p', { class: 'muted', role: 'status' });
+  const save = async (body, done) => {
+    try {
+      await api(`/api/admin/class/${encodeURIComponent(classCode)}`, { method: 'PATCH', body });
+      await reload();
+      msg.textContent = done;
+    } catch (e) {
+      msg.textContent = e.message;
+    }
+  };
+  const stateSel = h('select', { 'aria-label': 'Your state' }, h('option', { value: '', text: 'Georgia (the default)' }), pick.states.map((x) => h('option', { value: x.code, text: x.name })));
+  stateSel.value = pick.state || '';
+  const districtSel = h('select', { 'aria-label': 'Your district', disabled: true }, h('option', { value: '', text: pick.district ? pick.district.name : 'Pick a state first' }));
+  const schoolSel = h('select', { 'aria-label': 'Your school', disabled: true }, h('option', { value: '', text: pick.school ? pick.school.name : 'Pick a district first' }));
+  const fillSchools = async (code, districtId) => {
+    schoolSel.replaceChildren(h('option', { value: '', text: 'Loading schools...' }));
+    schoolSel.disabled = true;
+    try {
+      const r = await api(`/api/admin/district-choices/${code}/${districtId}/schools`);
+      schoolSel.replaceChildren(h('option', { value: '', text: r.schools.length ? 'Your school (optional)' : 'No schools listed for this district' }), r.schools.map((x) => h('option', { value: x.id, text: [x.name, x.grades ? `grades ${x.grades}` : null, x.city].filter(Boolean).join(', ') })));
+      schoolSel.value = pick.school && pick.district?.id === districtId ? pick.school.id : '';
+      schoolSel.disabled = !r.schools.length;
+    } catch (e) {
+      schoolSel.replaceChildren(h('option', { value: '', text: 'Could not load schools' }));
+      msg.textContent = e.message;
+    }
+  };
+  const fillDistricts = async (code) => {
+    districtSel.replaceChildren(h('option', { value: '', text: 'Loading districts...' }));
+    districtSel.disabled = true;
+    try {
+      const r = await api(`/api/admin/district-choices/${code}`);
+      districtSel.replaceChildren(h('option', { value: '', text: `Your district in ${r.stateName} (optional)` }), r.districts.map((d) => h('option', { value: d.id, text: d.city ? `${d.name} (${d.city})` : d.name })));
+      districtSel.value = pick.state === code && pick.district ? pick.district.id : '';
+      districtSel.disabled = false;
+    } catch (e) {
+      districtSel.replaceChildren(h('option', { value: '', text: 'Could not load districts' }));
+      msg.textContent = e.message;
+    }
+  };
+  if (pick.state) fillDistricts(pick.state);
+  if (pick.state && pick.district) fillSchools(pick.state, pick.district.id);
+  stateSel.addEventListener('change', () => save({ standardsState: stateSel.value || null }, stateSel.value ? `Switched to ${stateSel.selectedOptions[0].text}. Pick your district if you like.` : 'Back to Georgia standards.'));
+  districtSel.addEventListener('change', () => save({ standardsDistrict: districtSel.value || null }, districtSel.value ? `Saved ${districtSel.selectedOptions[0].text}. Pick your school if you like.` : 'District cleared.'));
+  schoolSel.addEventListener('change', () => save({ standardsSchool: schoolSel.value || null }, schoolSel.value ? `Saved ${schoolSel.selectedOptions[0].text}.` : 'School cleared.'));
+  return h(
+    'section',
+    { class: 'panel', 'aria-labelledby': 'st-h' },
+    h('h2', { id: 'st-h', text: 'State standards' }),
+    h('p', { class: 'muted', text: `Pick your state, district and school. The standard codes beside each skill, in weekly reports and on family pages switch to your state's. New classes you make start with the same choice. ${now}` }),
+    h('div', { class: 'row' }, h('label', {}, 'State', stateSel), h('label', {}, 'District', districtSel), h('label', {}, 'School', schoolSel)),
+    msg,
+  );
+}
+
 // ---------- homework practice: the teacher's own assignments as commissions ----------
 const classPath = () => `/api/admin/class/${encodeURIComponent(state.code)}`;
 
@@ -1224,7 +1289,7 @@ function dashboard() {
       h('div', { class: 'stat' }, h('div', { class: 'n', text: String(needHelp.length) }), h('div', { class: 'l', text: 'Need support' })),
     ),
     checkIn,
-    kind === 'google' ? googleClassPanel() : null,
+    kind === 'google' ? googleClassPanel() : kind === 'manual' ? studentLinkPanel() : null,
     h(
       'section',
       { class: 'panel', 'aria-labelledby': 'g-h' },
@@ -1242,6 +1307,7 @@ function dashboard() {
       students.length ? h('div', { class: 'tablewrap' }, table) : h('p', { class: 'empty', text: kind === 'lti' ? 'No students have opened Runway Rally yet. They launch it from your Brightspace course.' : kind === 'google' ? 'No students have signed in yet. Post the class link in Google Classroom; students open it and sign in with their school Google account.' : `No students have joined ${classCode} yet. Share the class code with your class.` }),
       h('div', { class: 'legend' }, h('span', { class: 'l1', text: 'Below 35%' }), h('span', { class: 'l2', text: '35% to 59%' }), h('span', { class: 'l3', text: '60% and up' }), h('span', { text: 'Percentages are shown in every cell, not just color' })),
     ),
+    standardsPanel(),
     homeworkPanel(),
     managePanel(),
   );
@@ -1250,6 +1316,34 @@ function dashboard() {
   state.timer = setInterval(() => {
     if (!document.hidden) reload(true);
   }, 30000);
+}
+
+// A class with a code: a link that opens the game with the code filled in, and a way to try it yourself.
+// The code rides in the fragment (#class=...), so it is not sent to the server with the page request.
+function studentLinkPanel() {
+  const { classCode, joinOpen } = state.data;
+  const url = `${location.origin}/#class=${encodeURIComponent(classCode)}`;
+  const link = h('input', { type: 'text', readonly: true, value: url, 'aria-label': 'Link for students', onfocus: (e) => e.target.select() });
+  const copy = h('button', {
+    text: 'Copy link',
+    onclick: async () => {
+      try {
+        await navigator.clipboard.writeText(url);
+        copy.textContent = 'Copied';
+      } catch {
+        link.select();
+      }
+    },
+  });
+  const play = h('a', { class: 'button primary', href: url, target: '_blank', rel: 'noopener', text: 'Play as a student' });
+  return h(
+    'section',
+    { class: 'panel', 'aria-labelledby': 'sl-h' },
+    h('h2', { id: 'sl-h', text: 'Student link' }),
+    h('p', { class: 'muted', text: `Students who open this link see the join screen with ${classCode} already filled in, so they only pick a nickname. Play as a student opens the game in a new tab so you can try it yourself. Your test player shows on this class's list like any student, so delete it when you're done.` }),
+    joinOpen ? null : h('p', { class: 'muted', text: 'This class is closed to new students right now, so the link only works for students already in it. Open it under Manage to let new students join.' }),
+    h('div', { class: 'row' }, link, copy, play),
+  );
 }
 
 // A Google Classroom class: the link students open, and reading the roster again
