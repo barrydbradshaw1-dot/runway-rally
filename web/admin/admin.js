@@ -753,6 +753,20 @@ function standardsPanel() {
   const stateSel = h('select', { 'aria-label': 'Your state' }, h('option', { value: '', text: 'Georgia (the default)' }), pick.states.map((x) => h('option', { value: x.code, text: x.name })));
   stateSel.value = pick.state || '';
   const districtSel = h('select', { 'aria-label': 'Your district', disabled: true }, h('option', { value: '', text: pick.district ? pick.district.name : 'Pick a state first' }));
+  const schoolSel = h('select', { 'aria-label': 'Your school', disabled: true }, h('option', { value: '', text: pick.school ? pick.school.name : 'Pick a district first' }));
+  const fillSchools = async (code, districtId) => {
+    schoolSel.replaceChildren(h('option', { value: '', text: 'Loading schools...' }));
+    schoolSel.disabled = true;
+    try {
+      const r = await api(`/api/admin/district-choices/${code}/${districtId}/schools`);
+      schoolSel.replaceChildren(h('option', { value: '', text: r.schools.length ? 'Your school (optional)' : 'No schools listed for this district' }), r.schools.map((x) => h('option', { value: x.id, text: [x.name, x.grades ? `grades ${x.grades}` : null, x.city].filter(Boolean).join(', ') })));
+      schoolSel.value = pick.school && pick.district?.id === districtId ? pick.school.id : '';
+      schoolSel.disabled = !r.schools.length;
+    } catch (e) {
+      schoolSel.replaceChildren(h('option', { value: '', text: 'Could not load schools' }));
+      msg.textContent = e.message;
+    }
+  };
   const fillDistricts = async (code) => {
     districtSel.replaceChildren(h('option', { value: '', text: 'Loading districts...' }));
     districtSel.disabled = true;
@@ -767,14 +781,16 @@ function standardsPanel() {
     }
   };
   if (pick.state) fillDistricts(pick.state);
+  if (pick.state && pick.district) fillSchools(pick.state, pick.district.id);
   stateSel.addEventListener('change', () => save({ standardsState: stateSel.value || null }, stateSel.value ? `Switched to ${stateSel.selectedOptions[0].text}. Pick your district if you like.` : 'Back to Georgia standards.'));
-  districtSel.addEventListener('change', () => save({ standardsDistrict: districtSel.value || null }, districtSel.value ? `Saved ${districtSel.selectedOptions[0].text}.` : 'District cleared.'));
+  districtSel.addEventListener('change', () => save({ standardsDistrict: districtSel.value || null }, districtSel.value ? `Saved ${districtSel.selectedOptions[0].text}. Pick your school if you like.` : 'District cleared.'));
+  schoolSel.addEventListener('change', () => save({ standardsSchool: schoolSel.value || null }, schoolSel.value ? `Saved ${schoolSel.selectedOptions[0].text}.` : 'School cleared.'));
   return h(
     'section',
     { class: 'panel', 'aria-labelledby': 'st-h' },
     h('h2', { id: 'st-h', text: 'State standards' }),
-    h('p', { class: 'muted', text: `Pick your state, and the standard codes beside each skill, in weekly reports and on family pages switch to your state's. New classes you make start with the same choice. ${now}` }),
-    h('div', { class: 'row' }, h('label', {}, 'State', stateSel), h('label', {}, 'District', districtSel)),
+    h('p', { class: 'muted', text: `Pick your state, district and school. The standard codes beside each skill, in weekly reports and on family pages switch to your state's. New classes you make start with the same choice. ${now}` }),
+    h('div', { class: 'row' }, h('label', {}, 'State', stateSel), h('label', {}, 'District', districtSel), h('label', {}, 'School', schoolSel)),
     msg,
   );
 }

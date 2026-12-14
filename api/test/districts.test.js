@@ -325,6 +325,20 @@ test('a teacher picks her own state and district for a class, and the codes foll
     assert.deepEqual(c.skillInfo.ratio.codes, ['6.RP.A.1']);
     assert.deepEqual(c.standardsChoice, { ...c.standardsChoice, state: 'CA', district: { id: abc.id, name: 'ABC Unified' }, from: 'class' });
 
+    // then her school, from that district's list
+    const schools = await call(`/api/admin/district-choices/CA/${abc.id}/schools`, { headers: T });
+    assert.equal(schools.status, 200);
+    assert.ok(schools.json.schools.length > 5, 'ABC Unified has its schools listed');
+    assert.ok(schools.json.schools.every((x) => /^\d+$/.test(x.id) && x.name));
+    const school = schools.json.schools[0];
+    assert.equal((await call(`/api/admin/class/${cls.code}`, { method: 'PATCH', headers: T, body: { standardsSchool: school.id } })).status, 200);
+    assert.deepEqual((await info()).standardsChoice.school, { id: school.id, name: school.name });
+    assert.equal((await call(`/api/admin/district-choices/CA/${abc.id}/schools`)).status, 403, 'not without a key');
+    assert.equal((await call('/api/admin/district-choices/CA/9999999/schools', { headers: T })).status, 404);
+    const gaSchool = (await call('/api/admin/district-choices/GA', { headers: T })).json.districts[0];
+    const gaList = (await call(`/api/admin/district-choices/GA/${gaSchool.id}/schools`, { headers: T })).json.schools;
+    if (gaList.length) assert.equal((await call(`/api/admin/class/${cls.code}`, { method: 'PATCH', headers: T, body: { standardsSchool: gaList[0].id } })).status, 400, 'a school outside her district');
+
     // students and families see the same codes
     const s = (await call('/api/session', { method: 'POST', body: { classCode: cls.code, nickname: 'Comet' } })).json;
     const key = (await call('/api/progress-link', { method: 'POST', token: s.token })).json.path.split('#k=')[1];
@@ -340,6 +354,7 @@ test('a teacher picks her own state and district for a class, and the codes foll
     c = await info(next.code);
     assert.equal(c.standardsChoice.state, 'CA');
     assert.equal(c.standardsChoice.district.name, 'ABC Unified');
+    assert.equal(c.standardsChoice.school.name, school.name);
 
     // a district the owner set wins over the teacher's pick
     const d = (await call('/api/admin/districts', { method: 'POST', headers: OWNER, body: { name: 'Texas ISD', state: 'TX' } })).json.district;
@@ -353,4 +368,5 @@ test('a teacher picks her own state and district for a class, and the codes foll
     c = await info(next.code);
     assert.equal(c.standards.prefix, 'GA');
     assert.equal(c.standardsChoice.district, null);
+    assert.equal(c.standardsChoice.school, null);
   }));
