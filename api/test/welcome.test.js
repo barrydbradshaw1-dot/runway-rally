@@ -78,6 +78,9 @@ test('the welcome page has no inline scripts, styles, forms or text boxes, and c
     // a small link near the top to how student data is handled, and the full policy in the footer
     assert.ok(page.includes('<p class="privacy-link"><a href="/student-data/">'));
     assert.ok(page.includes('href="/privacy/"'));
+    // what we never ask for and what we keep, as a section of the welcome page itself
+    for (const words of ['Students give us only a nickname', 'What we never ask for', 'Email address', 'Photos or pictures', '<li>Chat</li>', 'What we keep', '<a class="button primary" href="/privacy/">Read the privacy policy</a>'])
+      assert.ok(page.includes(words), words);
     assert.ok(page.includes('src="/welcome/demo.js"') && page.includes('id="watch"') && page.includes('id="student-link"'));
   } finally {
     server.close();
