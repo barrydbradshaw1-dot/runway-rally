@@ -112,3 +112,7 @@ a.button:hover { background: #efe9ff; }
 .stack textarea { font: inherit; border-radius: 12px; border: 2px solid #d8d0f5; padding: 10px; background: #fff; width: 100%; }
 .mailpreview { white-space: pre-wrap; font-family: inherit; margin: 0; }
 details summary { cursor: pointer; color: var(--soft); font-weight: 650; }
+/* the sample class (made-up students) and Run playtest */
+.panel.callout { border: 2px dashed #b9a8ff; background: #faf8ff; }
+.playtest-run { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.playtest-run .muted { max-width: 32ch; }
