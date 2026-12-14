@@ -8,7 +8,7 @@
 const JOBS_TO_PLAY = 1; // about two minutes; "Play another job" plays one more
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function runPlaytest({ state, app, h, sample = true, className = null }) {
+export function runPlaytest({ state, app, h, sample = true, className = null, sound = null }) {
   let paused = false;
   let stopped = false;
   // Slower doubles every wait, Faster cuts them to about a third
@@ -33,15 +33,49 @@ export function runPlaytest({ state, app, h, sample = true, className = null }) 
   const speedBtn = h('button', { class: 'pt-btn', type: 'button', text: 'Faster' });
   const speedNow = h('span', { class: 'pt-speed', 'aria-live': 'polite', text: 'Normal speed' });
   const stopBtn = h('button', { class: 'pt-btn', type: 'button', text: 'Stop' });
+  // Browsers keep a page silent until a person clicks or presses a key on it, and the bot's taps don't
+  // count. So the answer sounds start once the watcher presses Sound, or clicks anywhere on the page.
+  const soundBtn = h('button', { class: 'pt-btn pt-sound', type: 'button', text: '🔇 Turn on sound', hidden: !sound });
+  let heard = false; // has a real click woken the sound in this tab yet
+  function soundLabel() {
+    const on = heard && sound?.isOn();
+    soundBtn.textContent = on ? '🔊 Sound on' : heard ? '🔇 Sound off' : '🔇 Turn on sound';
+    soundBtn.setAttribute('aria-pressed', String(Boolean(on)));
+    soundBtn.classList.toggle('pt-attn', !heard);
+  }
+  soundLabel();
   const moreBtn = h('button', { class: 'pt-btn pt-more', type: 'button', text: 'Play another job', hidden: true });
   const bar = h(
     'div',
     { class: 'playtest-bar', role: 'region', 'aria-label': 'Playtest' },
     h('div', { class: 'pt-top' }, h('strong', { text: '▶ Playtest' }), h('span', { class: 'pt-note', text: sample ? 'A made-up student is playing in your sample class. Nothing here counts for a real class.' : `A made-up student is playing in ${where}. It shows on that class's list, so delete it when you're done.` })),
-    h('div', { class: 'pt-row' }, caption, h('span', { class: 'pt-actions' }, moreBtn, pauseBtn, slowBtn, speedNow, speedBtn, stopBtn)),
+    h('div', { class: 'pt-row' }, caption, h('span', { class: 'pt-actions' }, soundBtn, moreBtn, pauseBtn, slowBtn, speedNow, speedBtn, stopBtn)),
   );
   document.body.classList.add('playtest');
   document.body.append(bar);
+  if (sound) {
+    soundBtn.addEventListener('click', () => {
+      if (heard) sound.set(!sound.isOn());
+      else sound.set(true);
+      heard = true;
+      sound.wake();
+      soundLabel();
+      if (sound.isOn()) sound.tick(); // a tick, so the watcher hears it worked
+    });
+    // any real click or key on the page also counts, so sound starts even without the button
+    const wakeOnce = (e) => {
+      if (e.target === soundBtn || soundBtn.contains(e.target)) return;
+      if (!e.isTrusted) return; // the bot's own taps don't count with the browser either
+      document.removeEventListener('pointerdown', wakeOnce, true);
+      document.removeEventListener('keydown', wakeOnce, true);
+      if (heard) return;
+      heard = true;
+      sound.wake();
+      soundLabel();
+    };
+    document.addEventListener('pointerdown', wakeOnce, true);
+    document.addEventListener('keydown', wakeOnce, true);
+  }
   pauseBtn.addEventListener('click', () => {
     paused = !paused;
     pauseBtn.textContent = paused ? 'Resume' : 'Pause';
