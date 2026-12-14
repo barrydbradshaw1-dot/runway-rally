@@ -52,10 +52,24 @@ export function runPlaytest({ state, app, h }) {
     setTimeout(loop, 400); // lets the last round finish winding down first
   });
 
+  // from the welcome page (/#demo=...): a visitor is watching, not a teacher
+  const visitor = Boolean(globalThis.rrPublicDemo);
+  if (visitor) {
+    const note = bar.querySelector('.pt-note');
+    if (note) note.textContent = 'A made-up student is playing so you can see how it works. It is not in any real class.';
+  }
+  const forVisitor = (text) => {
+    if (!visitor) return text;
+    if (text.startsWith('Playtest done.')) return "Playtest done. That's what students see. Press Play another job to keep watching, or go back to the welcome page.";
+    if (/teacher console/.test(text)) return 'The playtest ended. Go back to the welcome page to start a new one.';
+    return text;
+  };
+
   function say(text) {
     caption.textContent = text;
   }
   function finish(text) {
+    text = forVisitor(text);
     stopped = true;
     paused = false;
     pauseBtn.textContent = 'Pause';

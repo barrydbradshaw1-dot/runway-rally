@@ -68,6 +68,12 @@ test('the welcome page has no inline scripts, styles, forms or text boxes, and c
     const asks = picker.match(/get\(`[^`]*`\)/g) || [];
     assert.equal(asks.length, 2);
     for (const a of asks) assert.ok(a.startsWith('get(`/api/public/'), a);
+    // "Watch a playtest" only asks for a demo playtest, and only reads whether a student is signed in here
+    const demo = (await call('/welcome/demo.js')).text;
+    assert.deepEqual(demo.match(/fetch\('[^']*'/g), ["fetch('/api/public/playtest'"]);
+    assert.ok(!/XMLHttpRequest|sessionStorage|sendBeacon|setItem|removeItem|clear\(/.test(demo), 'demo.js stores something');
+    assert.ok(demo.includes("localStorage.getItem('rr_token')"));
+    assert.ok(page.includes('src="/welcome/demo.js"') && page.includes('id="watch"') && page.includes('id="student-link"'));
   } finally {
     server.close();
   }
