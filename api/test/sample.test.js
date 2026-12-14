@@ -279,6 +279,9 @@ test('the playtest tab keeps its sign-in in memory and presses only buttons a st
   assert.ok((await web('sw.js')).includes("'/playtest.js'"));
   // the watcher can pause and change the speed both ways
   for (const label of ["'Pause'", "'Resume'", "'Slower'", "'Faster'", "'Stop'"]) assert.ok(bot.includes(label), label);
+  // browsers keep the tab silent until a real click, so the bar has a Sound button and a real click wakes it
+  assert.ok(bot.includes('Turn on sound') && bot.includes('e.isTrusted') && bot.includes('sound.wake()'));
+  assert.ok(app.includes('wake: () => sounds.wake()'));
   // the console offers a dropdown: the sample class or one of the teacher's own classes
   const admin = await web('admin/admin.js');
   assert.ok(admin.includes('Sample class (made-up students)'));
