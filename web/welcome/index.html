@@ -18,7 +18,8 @@
       The buttons and the coverage numbers work without JavaScript: the server fills in each rr: spot
       spot from the school lists and skills the app itself uses. welcome.js only adds the designers on the
       runway and the sparkles. picker.js asks the server for a state's districts and a district's schools
-      (public school directory facts) and stores nothing.
+      (public school directory facts) and stores nothing. demo.js starts "Watch a playtest" (a made-up
+      student in a demo class of its own) and says "keep playing" to a student signed in on this device.
     -->
     <div class="sky" id="sky" aria-hidden="true"></div>
 
@@ -37,8 +38,12 @@
         </div>
 
         <div class="choose">
-          <a class="button primary big" href="/#play">I'm a student: start playing</a>
+          <a class="button primary big" id="student-link" href="/#play">I'm a student: start playing</a>
           <a class="button big teacher" href="/teachers/">I'm a teacher: get a free key</a>
+        </div>
+        <div class="watch" id="watch-box" hidden>
+          <button type="button" class="button big" id="watch">▶ Watch a playtest</button>
+          <p class="muted small" id="watch-note">Opens a new tab where a made-up student plays a job live, so you can see what students do. It isn't in any real class.</p>
         </div>
         <div class="extras">
           <button type="button" class="ghost" id="more" hidden>👋 Meet more designers</button>
@@ -114,5 +119,6 @@
 
     <script type="module" src="/welcome/welcome.js"></script>
     <script type="module" src="/welcome/picker.js"></script>
+    <script type="module" src="/welcome/demo.js"></script>
   </body>
 </html>
