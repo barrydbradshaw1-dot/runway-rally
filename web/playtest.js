@@ -11,7 +11,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export function runPlaytest({ state, app, h, sample = true, className = null }) {
   let paused = false;
   let stopped = false;
-  let fast = false;
+  // Slower doubles every wait, Faster cuts them to about a third
+  const SPEEDS = [
+    { name: 'Slow', times: 2 },
+    { name: 'Normal', times: 1 },
+    { name: 'Fast', times: 0.35 },
+  ];
+  let speed = 1;
+  let lastSaid = '';
   let jobsDone = 0;
   let target = JOBS_TO_PLAY;
   let problems = 0;
@@ -22,34 +29,42 @@ export function runPlaytest({ state, app, h, sample = true, className = null }) 
   const caption = h('span', { class: 'pt-caption', 'aria-live': 'polite', text: 'Starting a job…' });
   const where = sample ? 'your sample class' : className ? `your class ${className}` : 'your class';
   const pauseBtn = h('button', { class: 'pt-btn', type: 'button', text: 'Pause' });
+  const slowBtn = h('button', { class: 'pt-btn', type: 'button', text: 'Slower' });
   const speedBtn = h('button', { class: 'pt-btn', type: 'button', text: 'Faster' });
+  const speedNow = h('span', { class: 'pt-speed', 'aria-live': 'polite', text: 'Normal speed' });
   const stopBtn = h('button', { class: 'pt-btn', type: 'button', text: 'Stop' });
   const moreBtn = h('button', { class: 'pt-btn pt-more', type: 'button', text: 'Play another job', hidden: true });
   const bar = h(
     'div',
     { class: 'playtest-bar', role: 'region', 'aria-label': 'Playtest' },
     h('div', { class: 'pt-top' }, h('strong', { text: '▶ Playtest' }), h('span', { class: 'pt-note', text: sample ? 'A made-up student is playing in your sample class. Nothing here counts for a real class.' : `A made-up student is playing in ${where}. It shows on that class's list, so delete it when you're done.` })),
-    h('div', { class: 'pt-row' }, caption, h('span', { class: 'pt-actions' }, moreBtn, pauseBtn, speedBtn, stopBtn)),
+    h('div', { class: 'pt-row' }, caption, h('span', { class: 'pt-actions' }, moreBtn, pauseBtn, slowBtn, speedNow, speedBtn, stopBtn)),
   );
   document.body.classList.add('playtest');
   document.body.append(bar);
   pauseBtn.addEventListener('click', () => {
     paused = !paused;
     pauseBtn.textContent = paused ? 'Resume' : 'Pause';
-    if (paused) say('Paused. You can look around, then press Resume.');
+    if (paused) {
+      const was = lastSaid;
+      say('Paused. You can look around, then press Resume.');
+      lastSaid = was;
+    } else say(lastSaid);
   });
-  speedBtn.addEventListener('click', () => {
-    fast = !fast;
-    speedBtn.textContent = fast ? 'Normal speed' : 'Faster';
-  });
+  function setSpeed(i) {
+    speed = Math.max(0, Math.min(SPEEDS.length - 1, i));
+    speedNow.textContent = `${SPEEDS[speed].name} speed`;
+    slowBtn.disabled = speed === 0;
+    speedBtn.disabled = speed === SPEEDS.length - 1;
+  }
+  slowBtn.addEventListener('click', () => setSpeed(speed - 1));
+  speedBtn.addEventListener('click', () => setSpeed(speed + 1));
   stopBtn.addEventListener('click', () => finish('Stopped. You can play from here yourself, or close this tab.'));
   moreBtn.addEventListener('click', () => {
     target = jobsDone + 1;
     stopped = false;
     moreBtn.hidden = true;
-    pauseBtn.hidden = false;
-    speedBtn.hidden = false;
-    stopBtn.hidden = false;
+    for (const b of [pauseBtn, slowBtn, speedNow, speedBtn, stopBtn]) b.hidden = false;
     say('Starting another job.');
     setTimeout(loop, 400); // lets the last round finish winding down first
   });
@@ -68,7 +83,8 @@ export function runPlaytest({ state, app, h, sample = true, className = null }) 
   };
 
   function say(text) {
-    caption.textContent = text;
+    lastSaid = text;
+    caption.textContent = paused ? 'Paused. You can look around, then press Resume.' : text;
   }
   function finish(text) {
     text = forVisitor(text);
@@ -76,19 +92,17 @@ export function runPlaytest({ state, app, h, sample = true, className = null }) 
     paused = false;
     pauseBtn.textContent = 'Pause';
     say(text);
-    pauseBtn.hidden = true;
-    speedBtn.hidden = true;
-    stopBtn.hidden = true;
+    for (const b of [pauseBtn, slowBtn, speedNow, speedBtn, stopBtn]) b.hidden = true;
     moreBtn.hidden = false;
   }
 
-  // waits that pause and stop can interrupt; "fast" cuts every wait
+  // waits that pause and stop can interrupt; the speed stretches or cuts every wait, even one under way
   async function wait(ms) {
-    let left = fast ? ms * 0.35 : ms;
+    let left = ms;
     while (left > 0 || paused) {
       if (stopped) throw new Stop();
       await sleep(100);
-      if (!paused) left -= 100;
+      if (!paused) left -= 100 / SPEEDS[speed].times;
     }
     if (stopped) throw new Stop();
   }
