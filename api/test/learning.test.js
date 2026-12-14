@@ -527,3 +527,36 @@ test('Pythagorean problems and volumes come out exact', () => {
   assert.ok(Math.abs(cone.answer - (3.14 * r * r * h) / 3) < 1e-9);
   assert.match(diagnose(cone, String(Math.round(314 * r * r * h) / 100)), /one third/);
 });
+
+test('repair is one step: after a repair commission the stuck skill is tried again, not repaired forever', () => {
+  const rng = mulberry32(21);
+  const s = fresh();
+  // unlock int_mult's neighbours so frac_mult is open but its prerequisites are only so-so
+  for (const k of SKILL_IDS) s.mastery[k] = 0.9;
+  s.mastery.frac_mult = 0.3;
+  s.mastery.frac_part = 0.5; // the weakest prerequisite of frac_mult
+  s.wrongStreak.frac_mult = 3; // stuck: three misses in a row
+  const first = startCommission(s, { rng, now: T0 });
+  assert.equal(first.repair, true, 'the first commission repairs a prerequisite');
+  assert.equal(s.commission.skill, 'frac_part');
+  assert.equal(s.wrongStreak.frac_mult, 0, 'the stuck skill gets a fresh start after its repair is offered');
+  s.commission = null;
+  const second = startCommission(s, { rng, now: T0 + DAY });
+  assert.equal(second.repair, false, 'no second repair while she has not missed the stuck skill again');
+});
+
+test('stuck on a foundation skill: one break on a skill she is doing better on, then back to it', () => {
+  const rng = mulberry32(5);
+  const s = fresh();
+  s.mastery.int_add = 0.1;
+  s.mastery.mult_facts = 0.6; // her best open skill
+  s.wrongStreak.int_add = 3; // int_add has no prerequisite to repair
+  startCommission(s, { rng, now: T0 });
+  assert.notEqual(s.commission.skill, 'int_add', 'does not serve the same misses again straight away');
+  assert.equal(s.commission.repair, false);
+  assert.equal(s.wrongStreak.int_add, 0, 'the stuck skill is free to come back');
+  s.commission = null;
+  let back = false;
+  for (let i = 0; i < 8 && !back; i++) { startCommission(s, { rng, now: T0 + (i + 1) * DAY }); back = s.commission.skill === 'int_add'; s.commission = null; }
+  assert.ok(back, 'and it does come back');
+});
