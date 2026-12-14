@@ -118,6 +118,22 @@ a.button.teacher { background: linear-gradient(135deg, #24c6a0, #14a89a); color:
 .watch { display: grid; justify-items: center; gap: 4px; width: min(100%, 520px); }
 .watch button { width: 100%; }
 .watch p { margin: 0; }
+/* a small pill, not a big button: how student data is handled, easy to find near the top */
+.privacy-link { margin: 0; }
+.privacy-link a {
+  display: inline-block;
+  padding: 6px 14px;
+  border: 1px solid #c9c4f2;
+  border-radius: 999px;
+  background: #ffffffcc;
+  color: #3f3a7a;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
+  min-height: 32px;
+}
+.privacy-link a:hover,
+.privacy-link a:focus-visible { background: #f1efff; text-decoration: underline; }
 .extras { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
 .extras button { font-size: 1rem; min-height: 44px; }
 

@@ -355,3 +355,10 @@ body.playtest #app { padding-top: 112px; }
 .playtest-bar .pt-more { background: var(--gold); color: #1f1a3a; border-color: var(--gold); }
 .bot-tap { outline: 4px solid var(--gold) !important; outline-offset: 3px; transform: scale(0.96); transition: transform 0.15s; }
 @media (prefers-reduced-motion: reduce) { .bot-tap { transform: none; } }
+
+/* "How student data is handled": the nickname-only promise, set apart at the top */
+.policy .promise { background: #f1efff; border: 2px solid #c9c4f2; border-radius: 16px; padding: 14px 18px; display: flex; flex-direction: column; gap: 8px; }
+.policy .promise h2 { margin: 0; font-size: 1.3rem; }
+.policy .promise-list { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 6px 14px; font-weight: 700; }
+.policy .promise-list li::before { content: '✕ '; color: #c0392b; }
+.policy .promise p { margin: 0; }

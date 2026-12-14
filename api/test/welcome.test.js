@@ -75,6 +75,9 @@ test('the welcome page has no inline scripts, styles, forms or text boxes, and c
     assert.ok(demo.includes("localStorage.getItem('rr_token')"));
     // the playtest opens in its own tab, opened during the click so it isn't blocked as a pop-up
     assert.ok(demo.includes("window.open('', '_blank')") && demo.includes('tab.location.replace(out.url)'));
+    // a small link near the top to how student data is handled, and the full policy in the footer
+    assert.ok(page.includes('<p class="privacy-link"><a href="/student-data/">'));
+    assert.ok(page.includes('href="/privacy/"'));
     assert.ok(page.includes('src="/welcome/demo.js"') && page.includes('id="watch"') && page.includes('id="student-link"'));
   } finally {
     server.close();
@@ -92,6 +95,20 @@ test('the runway cast covers the whole range of skin tones and many hair texture
     assert.ok(js.includes('if (still) return; // with less motion'));
     const page = (await call('/welcome/')).text;
     assert.ok(page.includes('id="more"'));
+  } finally {
+    server.close();
+  }
+});
+
+test('the student data page says students give only a nickname, and links the full policy', async () => {
+  const { server, call } = await boot();
+  try {
+    const r = await call('/student-data/');
+    assert.equal(r.status, 200);
+    const page = r.text;
+    for (const words of ['only a nickname', 'No email address', 'No photos or pictures', 'No chat', 'Students never upload photos', 'href="/privacy/"', '45 days'])
+      assert.ok(page.includes(words), words);
+    assert.ok(!/<script|\sstyle=|<style/i.test(page), 'no inline scripts or styles');
   } finally {
     server.close();
   }
