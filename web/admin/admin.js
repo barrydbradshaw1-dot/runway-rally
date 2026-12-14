@@ -518,7 +518,7 @@ async function classesScreen(notice = '') {
     fullNote,
     h('section', { class: 'panel', 'aria-labelledby': 'c-h' }, h('h2', { id: 'c-h', text: 'Classes' }), classes.length ? h('div', { class: 'tablewrap' }, h('table', { class: 'plain' }, h('thead', {}, h('tr', {}, h('th', { text: 'Name' }), h('th', { text: 'Code' }), h('th', { text: 'Students' }), h('th', { text: 'Status' }), owner ? h('th', { text: 'Teacher' }) : null, owner ? h('th', { text: 'District' }) : null, h('th', { text: '' }))), h('tbody', {}, rows))) : h('p', { class: 'empty', text: 'No classes yet. Create one below and share its code with your students.' })),
     googlePanel((msg) => classesScreen(msg)),
-    samplePanel(classes.find((c) => c.sample)),
+    samplePanel(classes.find((c) => c.sample), classes),
     h('section', { class: 'panel', 'aria-labelledby': 'n-h' }, h('h2', { id: 'n-h', text: 'Create a class' }), h('p', { class: 'muted', text: 'Runway Rally makes a code students type to join, like K7QM-4XPA. Only codes made here work.' }), make),
     owner ? requestsPanel(requests) : null,
     teacherPanel,
@@ -1337,13 +1337,13 @@ function studentLinkPanel() {
     },
   });
   const play = h('a', { class: 'button primary', href: url, target: '_blank', rel: 'noopener', text: 'Play as a student' });
-  const watch = playtestButton('Run playtest');
+  const watch = playtestButton('Run playtest', 'button', { classes: [{ code: classCode, name: state.data.title, kind: 'manual' }], pick: classCode });
   return h(
     'section',
     { class: 'panel', 'aria-labelledby': 'sl-h' },
     h('h2', { id: 'sl-h', text: 'Student link' }),
     h('p', { class: 'muted', text: `Students who open this link see the join screen with ${classCode} already filled in, so they only pick a nickname. Play as a student opens the game in a new tab so you can try it yourself. Your test player shows on this class's list like any student, so delete it when you're done.` }),
-    h('p', { class: 'muted', text: "Run playtest opens a new tab where a made-up student plays the game by itself, so you can watch how it works. It plays in your sample class, never in this one." }),
+    h('p', { class: 'muted', text: "Run playtest opens a new tab where a made-up student starts playing by itself right away, so you can watch how it works. Pick where it plays: with your students in this class (it shows on the list as Playtest bot, so delete it when you're done) or in your sample class." }),
     joinOpen ? null : h('p', { class: 'muted', text: 'This class is closed to new students right now, so the link only works for students already in it. Open it under Manage to let new students join.' }),
     h('div', { class: 'row' }, link, copy, play, watch),
   );
@@ -1353,33 +1353,47 @@ function studentLinkPanel() {
 // Each teacher (and the owner) can have one sample class of made-up students, to see the console with
 // data in it. No one can join it, it never counts toward limits, and it is never put in a district.
 // Run playtest opens the game in a new tab, where a made-up student in the sample class plays by itself.
-function playtestButton(text = 'Run playtest', cls = 'button') {
+// classes: the caller's own classes to offer beside the sample class in a dropdown (none = no dropdown);
+// pick: the class code chosen at first ('' = the sample class).
+function playtestButton(text = 'Run playtest', cls = 'button', { classes = [], pick = '' } = {}) {
   const msg = h('span', { class: 'muted small', role: 'status' });
+  const own = classes.filter((c) => c.kind === 'manual' && !c.sample);
+  const where = own.length
+    ? h(
+        'select',
+        { 'aria-label': 'Where the playtest plays', class: 'playtest-where' },
+        h('option', { value: '', text: 'Sample class (made-up students)' }),
+        ...own.map((c) => h('option', { value: c.code, text: `With your students: ${c.name || c.code}`, selected: c.code === pick })),
+      )
+    : null;
   const btn = h('button', {
     class: cls,
     text,
     onclick: async () => {
       // open the tab now, while the click still counts, so the browser does not block it
       const tab = window.open('', '_blank');
+      const classCode = where?.value || '';
       try {
-        const r = await api('/api/admin/sample-class/playtest', { method: 'POST' });
+        const r = await api('/api/admin/sample-class/playtest', { method: 'POST', body: classCode ? { classCode } : {} });
         if (!tab) {
           msg.textContent = 'Your browser blocked the new tab. Allow pop-ups for this site, then press Run playtest again.';
           return;
         }
         tab.opener = null;
         tab.location.href = `${location.origin}${r.url}`;
-        msg.textContent = `${r.nickname} is playing in the new tab.`;
+        msg.textContent = r.sample
+          ? `${r.nickname} is playing in the new tab, in your sample class.`
+          : `${r.nickname} is playing in the new tab, on ${r.className || r.classCode}'s list next to your students. Delete it there when you're done.`;
       } catch (e) {
         tab?.close();
         msg.textContent = e.message;
       }
     },
   });
-  return h('span', { class: 'playtest-run' }, btn, msg);
+  return h('span', { class: 'playtest-run' }, where, btn, msg);
 }
 
-function samplePanel(sample) {
+function samplePanel(sample, classes = []) {
   const add = h('button', {
     text: 'Add a sample class',
     onclick: async () => {
@@ -1396,8 +1410,8 @@ function samplePanel(sample) {
     { class: 'panel', 'aria-labelledby': 'sp-h' },
     h('h2', { id: 'sp-h', text: 'Sample class and playtest' }),
     h('p', { class: 'muted', text: 'A sample class has made-up students with made-up progress, so you can see every part of the console before your own students play: who needs support, who is stuck, who has gone quiet. No one can join it, and it never counts toward your limits.' }),
-    h('p', { class: 'muted', text: 'Run playtest opens the game in a new tab, where a made-up student plays by itself: it designs a look, answers problems, asks for a hint and gets one wrong, so you can watch what students see. It plays in the sample class.' }),
-    h('div', { class: 'row' }, sample ? h('button', { text: 'Open sample class', onclick: () => openClass(sample.code) }) : add, playtestButton('Run playtest', 'button primary')),
+    h('p', { class: 'muted', text: 'Run playtest opens the game in a new tab, where a made-up student starts playing by itself right away: it answers problems, asks for a hint and gets one wrong, so you can watch what students see. Pick where it plays: the sample class, or one of your classes, where it shows on the list next to your students.' }),
+    h('div', { class: 'row' }, sample ? h('button', { text: 'Open sample class', onclick: () => openClass(sample.code) }) : add, playtestButton('Run playtest', 'button primary', { classes })),
   );
 }
 
@@ -1420,7 +1434,7 @@ function sampleClassPanel() {
     { class: 'panel callout', 'aria-labelledby': 'sc-h' },
     h('h2', { id: 'sc-h', text: 'This is your sample class' }),
     h('p', { text: 'Every student here is made up, so you can try the console freely: open a weekly report, sort the table, rename or delete someone. No one can join this class, and it never counts toward your limits or mixes with your real classes.' }),
-    h('p', { class: 'muted', text: 'Run playtest opens a new tab where a made-up student plays by itself. It shows up here as Playtest bot, and its progress updates as it plays.' }),
+    h('p', { class: 'muted', text: 'Run playtest opens a new tab where a made-up student starts playing by itself right away. It shows up here as Playtest bot, and its progress updates as it plays.' }),
     h('div', { class: 'row' }, playtestButton('Run playtest', 'button primary'), reset),
   );
 }
