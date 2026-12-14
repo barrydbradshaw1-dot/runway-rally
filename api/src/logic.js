@@ -341,6 +341,18 @@ export function hintSteps(task) {
   return out;
 }
 
+// "Watch one first" on demand: a solved problem of the same kind and level as the one on screen, never
+// the same problem, so a student can see the method again whenever they want, not only the first time.
+export function exampleFor(task, rng) {
+  if (task.answered) return { error: 'task already answered' };
+  if (task.placement) return { error: 'examples are off during the skills check. Tap "Not sure yet" to skip it.' };
+  const es = Boolean(task.es);
+  let ex = makeExample(task.skill, task.level, task.theme, rng, { es });
+  for (let i = 0; i < 10 && ex.prompt === task.prompt; i++) ex = makeExample(task.skill, task.level, task.theme, rng, { es });
+  const { es: exEs, ...example } = ex;
+  return { example, ...(exEs ? { es: { example: exEs } } : {}) };
+}
+
 export function giveHint(task) {
   if (task.answered) return { error: 'task already answered' };
   if (task.placement) return { error: 'hints are off during the skills check. Tap "Not sure yet" to skip it.' };

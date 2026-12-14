@@ -723,17 +723,20 @@ function skillBars(st) {
 }
 
 // ---------- worked example ----------
-function exampleScreen() {
-  const ex = state.task.example;
-  const exEs = state.task.es?.example;
+// Shown on its own the first time a student meets a skill at a level. "Watch one first" on any problem
+// opens another solved one of the same kind (opts.ex), and "Now I try" goes back to that problem.
+function exampleScreen(opts = {}) {
+  const ex = opts.ex || state.task.example;
+  const exEs = opts.ex ? opts.exEs : state.task.es?.example;
   const spanish = Boolean(useEs() && exEs);
+  const redraw = () => exampleScreen(opts);
   show(
-    h('div', { class: 'topbar' }, h('button', { class: 'ghost', text: L('← Pause', '← Pausa'), onclick: () => homeScreen() }), h('div', { class: 'pill', text: L('Watch one first', 'Mira un ejemplo') })),
+    h('div', { class: 'topbar' }, h('button', { class: 'ghost', text: L('← Pause', '← Pausa'), onclick: () => homeScreen() }), h('div', { class: 'pill', text: L('Solved example', 'Ejemplo resuelto') })),
     storyNode(),
     h(
       'div',
       { class: 'card stack pop' },
-      esToggle(exampleScreen),
+      esToggle(redraw),
       h('p', { class: 'muted', text: L('Here is one solved step by step. Then you try one like it.', 'Aquí hay uno resuelto paso a paso. Luego intentas uno parecido.') }),
       ...promptNodes(ex.prompt, exEs?.prompt),
       h('ol', { class: 'steps', lang: spanish ? 'es' : 'en' }, (spanish ? exEs.steps : ex.steps).map((step) => h('li', { text: step }))),
@@ -878,6 +881,21 @@ function taskScreen() {
   });
 
   const speak = speakButton(t.prompt, t.es?.prompt);
+  const watch = h('button', {
+    class: 'ghost',
+    text: L('👀 Watch one first', '👀 Mira un ejemplo'),
+    onclick: async (e) => {
+      if (state.busy) return;
+      if (e.detail) e.currentTarget.blur();
+      try {
+        const r = await api('/api/example', { method: 'POST', body: { taskId: t.id } });
+        if (state.task !== t) return;
+        exampleScreen({ ex: r.example, exEs: r.es?.example || null });
+      } catch (err) {
+        msg.replaceChildren(h('div', { class: 'feedback try', text: err.message }));
+      }
+    },
+  });
 
   const dots = h('div', { class: 'progress', role: 'img', 'aria-label': `Task ${t.number} of ${t.of}` }, Array.from({ length: t.of }, (_, i) => h('span', { class: `dot ${i < t.number - 1 ? 'done' : i === t.number - 1 ? 'now' : ''}` })));
   const formTip = t.requireFraction
@@ -900,7 +918,7 @@ function taskScreen() {
       t.fromTeacher ? h('span', { class: 'badge', text: L('From your teacher', 'De tu docente') }) : null,
       ...promptNodes(t.prompt, t.es?.prompt),
       formTip ? h('p', { class: 'muted small', text: formTip }) : null,
-      speak,
+      h('div', { class: 'row wrap' }, speak, watch),
     ),
     display,
     hintBox,

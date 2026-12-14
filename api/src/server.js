@@ -21,7 +21,7 @@ import {
   startAssignment,
   nextTask,
   publicTask,
-  giveHint,
+  giveHint, exampleFor,
   applyAnswer,
   classSummary,
   normalizeStudent,
@@ -1740,6 +1740,16 @@ export function createApp({ store = makeStore(), env = process.env, seed, fetchI
         await store.saveTask(task);
         await store.addEvent(student.id, 'hint', { skill: task.skill, level: h.level });
         return send(res, 200, h);
+      }
+
+      if (method === 'POST' && path === '/api/example') {
+        const body = await readJson(req);
+        const task = await store.getTask(String(body.taskId));
+        if (!task || task.studentId !== student.id) throw new HttpError(404, 'task not found');
+        const ex = exampleFor(task, rng);
+        if (ex.error) throw new HttpError(409, ex.error);
+        await store.addEvent(student.id, 'example', { skill: task.skill, level: task.level });
+        return send(res, 200, ex);
       }
 
       if (method === 'POST' && path === '/api/answer') {
