@@ -768,7 +768,9 @@ function exampleScreen(opts = {}) {
 }
 
 // ---------- number pad shared by practice and the skills check ----------
-function numberPad(onChange) {
+// A task whose answer is an expression (form 'expr', like 4x − 10) gets the expression pad instead.
+function numberPad(onChange, task) {
+  if (task?.form === 'expr') return expressionPad(onChange, task);
   const display = h('div', { class: 'display', role: 'status', 'aria-label': 'Your answer', text: state.input || '0' });
   const setInput = (v) => {
     state.input = v.slice(0, 10);
@@ -818,9 +820,79 @@ function numberPad(onChange) {
   return { display, pad, setInput, onKey };
 }
 
+// How a typed expression looks on screen: x^2 as x², - as −, * as ·.
+const SUPERSCRIPT = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹' };
+const prettyExpr = (s) => s.replace(/\^(\d+)/g, (_, n) => [...n].map((c) => SUPERSCRIPT[c]).join('')).replace(/-/g, '−').replace(/\*/g, '·');
+
+// Keys for typing an expression answer like 8x² + 6x on a phone: numbers, the letters in the answer,
+// x² for a square, ^ for any other power, + − ( ) and the fraction bar.
+function expressionPad(onChange, task) {
+  const letters = (Array.isArray(task.letters) && task.letters.length ? task.letters : ['x']).filter((c) => /^[a-z]$/.test(c)).slice(0, 3);
+  const display = h('div', { class: 'display expr', role: 'status', 'aria-label': 'Your answer', text: prettyExpr(state.input) || '0' });
+  const setInput = (v) => {
+    state.input = v.slice(0, 40);
+    display.textContent = prettyExpr(state.input) || '0';
+    onChange?.();
+  };
+  const press = (k) => {
+    if (state.busy) return;
+    const cur = state.input;
+    if (k === 'back') return setInput(cur.slice(0, -1));
+    if (k === '^' && !/[0-9a-z)]$/.test(cur)) return; // a power needs something to raise
+    if (k === '^' && cur.endsWith('^')) return;
+    setInput(cur + k);
+  };
+  const tap = () => {
+    if (!state.busy) sounds.play('tap');
+  };
+  const key = (label, k, aria, dataKey = k) => h('button', { 'aria-label': aria || label, 'data-key': dataKey, onclick: (e) => { tap(); press(k); if (e.detail) e.currentTarget.blur(); }, text: label });
+  const clear = h('button', {
+    'data-bot': 'clear',
+    class: 'wide',
+    text: L('Clear', 'Borrar'),
+    onclick: (e) => {
+      tap();
+      if (!state.busy) setInput('');
+      if (e.detail) e.currentTarget.blur();
+    },
+  });
+  const pad = h(
+    'div',
+    { class: 'pad expr' },
+    key('7', '7'),
+    key('8', '8'),
+    key('9', '9'),
+    key('⌫', 'back', 'Delete'),
+    key('4', '4'),
+    key('5', '5'),
+    key('6', '6'),
+    key('+', '+', 'Plus'),
+    key('1', '1'),
+    key('2', '2'),
+    key('3', '3'),
+    key('−', '-', 'Minus'),
+    key('0', '0'),
+    key('.', '.', 'Decimal point'),
+    key('/', '/', 'Fraction bar'),
+    key('xⁿ', '^', 'Power', '^'),
+    ...letters.flatMap((c) => [key(c, c, c), key(`${c}²`, `${c}^2`, `${c} squared`, `sq-${c}`)]),
+    key('(', '(', 'Open parenthesis'),
+    key(')', ')', 'Close parenthesis'),
+    clear,
+  );
+  const onKey = (e) => {
+    const k = e.key === '−' ? '-' : e.key === '*' ? '*' : e.key;
+    if (/^[0-9.+\-/^()*]$/.test(k) || letters.includes(k.toLowerCase())) press(k.toLowerCase());
+    else if (e.key === 'Backspace') press('back');
+    else return false;
+    return true;
+  };
+  return { display, pad, setInput, onKey };
+}
+
 function taskScreen() {
   const t = state.task;
-  const { display, pad, setInput, onKey } = numberPad();
+  const { display, pad, setInput, onKey } = numberPad(null, t);
   // Hints build the method one step at a time; every step shown so far stays on screen.
   const hintBox = h('div', { class: 'hint-box', 'aria-live': 'polite' });
   const msg = h('div', { role: 'alert' });
@@ -916,7 +988,9 @@ function taskScreen() {
   });
 
   const dots = h('div', { class: 'progress', role: 'img', 'aria-label': `Task ${t.number} of ${t.of}` }, Array.from({ length: t.of }, (_, i) => h('span', { class: `dot ${i < t.number - 1 ? 'done' : i === t.number - 1 ? 'now' : ''}` })));
-  const formTip = t.requireFraction
+  const formTip = t.form === 'expr'
+    ? L('Type an expression, like 4x − 10. Use x² or xⁿ for a power.', 'Escribe una expresión, como 4x − 10. Usa x² o xⁿ para una potencia.')
+    : t.requireFraction
     ? L('Answer as a fraction, like 3/4.', 'Responde con una fracción, como 3/4.')
     : t.form === 'fraction'
       ? L('A fraction like 3/4 or a decimal both work.', 'Sirve una fracción como 3/4 o un decimal.')

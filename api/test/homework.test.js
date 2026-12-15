@@ -267,5 +267,5 @@ test('screenshots: PNG is accepted, a near-limit picture fits the request limit,
     server.close();
   }
   assert.match(READ_INSTRUCTIONS, /screenshot/);
-  assert.match(READ_INSTRUCTIONS, /expression with a letter/);
+  assert.match(READ_INSTRUCTIONS, /algebraic expression/);
 });

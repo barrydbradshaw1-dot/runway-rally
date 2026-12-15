@@ -219,6 +219,7 @@ function assignmentTask(student, c) {
     answer: p.answer,
     answerText: p.answerText,
     form: p.form,
+    ...(p.form === 'expr' ? { letters: p.letters?.length ? p.letters : ['x'] } : {}),
     requireFraction: p.requireFraction,
     simplest: p.simplest,
     hints: p.hints,
@@ -325,6 +326,8 @@ export function publicTask(task, commission) {
     theme: task.theme,
     prompt: task.prompt,
     form: task.form,
+    // an expression answer, like 4x − 10: the letters the student needs on the keypad
+    ...(task.form === 'expr' ? { letters: task.letters || ['x'] } : {}),
     requireFraction: Boolean(task.requireFraction),
     review: Boolean(task.review),
     mixed: Boolean(task.mixed),

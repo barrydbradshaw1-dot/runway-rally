@@ -98,6 +98,15 @@ export const NOTES_ES = {
     'Es igual, pero se puede simplificar más. Divide otra vez el número de arriba y el de abajo entre el mismo número.',
   'So close. Check the sign: should it be positive or negative?': '¡Casi! Revisa el signo: ¿debe ser positivo o negativo?',
   'The digits are right. Check where the decimal point goes.': 'Los dígitos están bien. Revisa dónde va el punto decimal.',
+  'Type an expression like 4x − 10. Use the x key for x and ^ for a power, like x^2.':
+    'Escribe una expresión como 4x − 10. Usa la tecla x para la x y ^ para una potencia, como x^2.',
+  "That's equal, but it isn't simplified yet. Multiply out the parentheses, then combine like terms.":
+    'Es igual, pero todavía no está simplificada. Multiplica para quitar los paréntesis y luego combina los términos semejantes.',
+  "That's equal, but it isn't simplified yet. Combine the like terms so each kind of term is written once.":
+    'Es igual, pero todavía no está simplificada. Combina los términos semejantes para que cada tipo de término aparezca una sola vez.',
+  "That's equal, but this one asks for the factored form, with parentheses. Find what every term has in common and take it out.":
+    'Es igual, pero aquí se pide la forma factorizada, con paréntesis. Busca lo que tienen en común todos los términos y sácalo.',
+  'So close. Check the signs: every term has the opposite sign.': '¡Casi! Revisa los signos: cada término tiene el signo contrario.',
 };
 
 // ---------- foundations ----------
