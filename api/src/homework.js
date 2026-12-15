@@ -8,6 +8,7 @@
 // Photo reading is off unless ANTHROPIC_API_KEY is set. Typed assignments work either way.
 import Anthropic from '@anthropic-ai/sdk';
 import { SKILLS, SKILL_IDS, parseAnswer, gcd } from './skills.js';
+import { parseExpr, samePoly, showExpr, mentionsExpr, isFactored } from './expr.js';
 
 export const MAX_ASSIGNMENTS = 30; // per class
 export const MAX_PROBLEMS = 25; // per assignment
@@ -15,6 +16,7 @@ export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // the API's limit for one image
 export const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const PROMPT_MAX = 400;
 const HINT_MAX = 200;
+const ANSWER_MAX = 60;
 const TITLE_MAX = 60;
 
 export function homeworkConfig(env = process.env) {
@@ -99,12 +101,25 @@ export function cleanProblem(raw, n = 1) {
   if (!raw || typeof raw !== 'object') return { error: `${where} is empty.` };
   const prompt = clean(raw.prompt, PROMPT_MAX);
   if (!prompt) return { error: `${where} needs the question.` };
-  const answerText = clean(raw.answer, 20);
-  const p = parseAnswer(answerText);
-  if (!p) return { error: `${where}: the answer should be one number, like 12, -3, 4.5 or 3/4.` };
+  const answerText = clean(raw.answer, ANSWER_MAX);
+  const p = answerText.length <= 20 ? parseAnswer(answerText) : null;
+  // Not a number: an expression with a letter in it, like 4x - 10 or 8x^2 + 6x (a "simplify" problem).
+  const e = p ? null : parseExpr(answerText);
+  if (!p && !(e && e.letters.length)) {
+    return { error: `${where}: the answer should be one number, like 12, -3, 4.5 or 3/4, or an expression, like 4x - 10 or 8x^2 + 6x.` };
+  }
   if (!SKILL_IDS.includes(raw.skill)) return { error: `${where}: pick the skill it practices.` };
-  const shown = p.isFraction ? `${answerText.trim().startsWith('-') ? '-' : ''}${p.n}/${p.d}` : String(p.value);
+  const shown = e ? showExpr(answerText) : p.isFraction ? `${answerText.trim().startsWith('-') ? '-' : ''}${p.n}/${p.d}` : String(p.value);
   const hints = [0, 1, 2].map((k) => clean(Array.isArray(raw.hints) ? raw.hints[k] : '', HINT_MAX));
+  if (e) {
+    const factored = isFactored(answerText);
+    if (!hints[0]) hints[0] = factored ? 'Find the biggest number (and letter) that goes into every term.' : /\(/.test(prompt) ? 'Multiply the number in front of the parentheses by each term inside.' : 'Find the like terms: terms with the same letter and power go together, and plain numbers go together.';
+    if (!hints[1]) hints[1] = factored ? 'Write it outside the parentheses, and what is left of each term inside.' : 'Add or subtract the like terms. Each sign belongs to the term right after it.';
+    if (!mentionsExpr(hints[2], shown)) hints[2] = clean(`${hints[2]} The answer is ${shown}.`, HINT_MAX + 60);
+    return {
+      problem: { prompt, answer: null, answerText: shown, form: 'expr', letters: e.letters, requireFraction: false, simplest: false, skill: raw.skill, hints },
+    };
+  }
   if (!hints[0]) hints[0] = 'Read the problem slowly and find the numbers you need.';
   if (!hints[1]) hints[1] = 'Write down each step before you type the answer.';
   if (!hints[2].includes(shown)) hints[2] = clean(`${hints[2]} The answer is ${shown}.`, HINT_MAX + 30);
@@ -159,15 +174,15 @@ export const READ_INSTRUCTIONS = `You read a picture of a blank math assignment 
 
 The picture may be a phone photo of paper, a photo of a computer screen taken at an angle (with glare, lines or stripes across it), or a screenshot. Read the printed problems through any of that. When a sign, exponent or digit is hard to make out, mark the problem unsure rather than guess.
 
-Return only problems whose answer is a single number: a whole number, a decimal, or a fraction. For each one:
-- prompt: the problem as plain text a student can read on a phone. Keep every number exactly as printed. Write fractions with / and powers with ^. If the problem needs a picture or table to make sense, describe what it shows in words; if that is not possible, skip the problem.
-- answer: the correct answer, written as 12, -3, 4.5 or 3/4. Fractions in simplest form. No units.
-- check: an arithmetic expression that uses only numbers, + - * / ^ and parentheses and equals the answer (for example "(18-4)/2"). Use an empty string when the problem cannot be written that way.
+Return only problems whose answer is a single number (a whole number, a decimal, or a fraction) or a single algebraic expression (for problems that ask to simplify, combine like terms, expand with the distributive property, or factor). For each one:
+- prompt: the problem as plain text a student can read on a phone. Keep every number exactly as printed. Write fractions with / and powers with ^. When one direction covers many problems (like "Simplify each expression."), put it in each prompt, for example "Simplify 4x - x". If the problem needs a picture or table to make sense, describe what it shows in words; if that is not possible, skip the problem.
+- answer: the correct answer. A number is written as 12, -3, 4.5 or 3/4, fractions in simplest form, no units. An expression is written fully simplified with like terms combined, highest power first, ^ for powers and no spaces needed, for example 4x-10 or 8x^2+6x. For a factoring problem, write the factored form with parentheses, for example 2(3x+4).
+- check: for a number answer, an arithmetic expression that uses only numbers, + - * / ^ and parentheses and equals the answer (for example "(18-4)/2"). For an expression answer, the expression from the problem itself, written with numbers, letters, + - * / ^ and parentheses (for example "6+3(-5+7x)"). Use an empty string when the problem cannot be written that way.
 - skill: the one skill id from the list below that the problem practices most.
 - hints: three short steps for a student, in plain words. The third one states the answer.
 - unsure: true when the photo is hard to read, the problem is unclear, or you are not certain of the answer.
 
-List in skipped every problem you left out (one short line of its text) and why: it needs words, a drawing or a graph, has more than one answer, its answer is an expression with a letter in it (like 3x - 2), asks to show work, or could not be read.
+List in skipped every problem you left out (one short line of its text) and why: it needs words, a drawing or a graph, has more than one answer, its answer is an equation or an inequality, asks to show work, or could not be read.
 
 Never copy a person's name, signature, student ID, school name or any other personal information. If the page has a student's handwritten work on it, ignore the handwriting and read only the printed problems. If the photo is not a math assignment, return no problems and say so in note.
 
@@ -254,21 +269,24 @@ export function draftFromReading(reading) {
     const r = cleanProblem(knownSkill ? raw : { ...raw, skill: SKILL_IDS[0] }, problems.length + 1);
     if (r.error) {
       const text = clean(raw?.prompt, 120);
-      if (text) skipped.push({ text, reason: 'the answer was not a single number' });
+      if (text) skipped.push({ text, reason: 'the answer was not a number or an expression' });
       continue;
     }
     const p = r.problem;
     let flag = null;
-    const checked = evalArithmetic(raw.check);
-    if (checked !== null && !near(checked, p.answer)) flag = 'The answer and the math check do not agree. Please work this one out.';
+    // For an expression the check is the problem's own expression, so it must equal the answer.
+    const checkedExpr = p.form === 'expr' ? parseExpr(raw.check) : null;
+    const checked = p.form === 'expr' ? null : evalArithmetic(raw.check);
+    const agrees = p.form === 'expr' ? (checkedExpr ? samePoly(checkedExpr.poly, parseExpr(p.answerText).poly) : null) : checked !== null ? near(checked, p.answer) : null;
+    if (agrees === false) flag = 'The answer and the math check do not agree. Please work this one out.';
     else if (raw.unsure === true) flag = 'Hard to read or unclear. Please check the question and answer.';
-    else if (checked === null) flag = 'Please check this answer.';
+    else if (agrees === null) flag = 'Please check this answer.';
     else if (!knownSkill) flag = 'Pick the skill this one practices.';
     problems.push({ prompt: p.prompt, answer: p.answerText, skill: knownSkill ? p.skill : '', hints: p.hints, flag });
   }
   for (const s of Array.isArray(reading?.skipped) ? reading.skipped.slice(0, 40) : []) {
     const text = clean(s?.text, 120);
-    if (text) skipped.push({ text, reason: clean(s?.reason, 120) || 'not a single-number answer' });
+    if (text) skipped.push({ text, reason: clean(s?.reason, 120) || 'not a number or an expression' });
   }
   return { problems, skipped, note: clean(reading?.note, 300) };
 }

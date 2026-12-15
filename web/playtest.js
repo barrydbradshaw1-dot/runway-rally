@@ -159,7 +159,9 @@ export function runPlaytest({ state, app, h, sample = true, className = null, so
   // Types an answer on the number pad, one key at a time.
   async function type(answer) {
     if (state.input) await tap(bot('clear'), 200);
-    for (const ch of answer) {
+    // x² on screen is typed as ^ then 2 on the keypad
+    const sup = { '⁰': '^0', '¹': '^1', '²': '^2', '³': '^3', '⁴': '^4', '⁵': '^5', '⁶': '^6', '⁷': '^7', '⁸': '^8', '⁹': '^9' };
+    for (const ch of String(answer).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => sup[c])) {
       const key = $(`[data-key="${ch === '−' ? '-' : ch}"]`);
       if (!key) continue;
       await tap(key, 160);

@@ -10,6 +10,7 @@
 
 import { mulberry32, int, pick, gcd, lcm, money, neg, say, intAns, decAns, fracAns, sup, commas, TRIPLES } from './gen-helpers.js';
 import { GENERATORS_ES, STORIES_ES, STORIES_ES_BUILD, NOTES_ES } from './skills.es.js';
+import { gradeExpr, diagnoseExpr } from './expr.js';
 export { mulberry32, gcd };
 
 export const THEMES = ['jewelry', 'fabric', 'runway'];
@@ -1804,6 +1805,7 @@ export function parseAnswer(raw) {
 
 // { correct, parsed, note } where note explains a near miss (equal but not simplified, and so on).
 export function gradeAnswer(task, raw) {
+  if (task.form === 'expr') return gradeExpr(task.answerText, raw); // like 4x − 10, from a teacher's assignment
   const p = parseAnswer(raw);
   if (!p) return { correct: false, parsed: null, note: 'Type a number like 12, -3, 4.5 or 3/4.' };
   if (Math.abs(p.value - task.answer) > 1e-9) return { correct: false, parsed: p };
@@ -1822,6 +1824,7 @@ export function checkAnswer(task, raw) {
 
 // Feedback for a wrong answer: a near miss, a known mistake for this problem, then general slips.
 export function diagnose(task, raw) {
+  if (task.form === 'expr') return diagnoseExpr(task.answerText, raw);
   const g = gradeAnswer(task, raw);
   if (g.correct) return null;
   if (g.note) return g.note;
@@ -1840,6 +1843,7 @@ export function diagnoseEs(task, raw) {
   const en = diagnose(task, raw);
   if (!en) return null;
   if (NOTES_ES[en]) return NOTES_ES[en];
+  if (task.form === 'expr') return en;
   const v = gradeAnswer(task, raw).parsed?.value;
   const i = (task.mistakes || []).findIndex((m) => Math.abs(m.value - v) < 1e-9);
   return (i >= 0 && task.es?.mistakes?.[i]?.text) || en;

@@ -918,7 +918,7 @@ function assignmentScreen(existing) {
     const prompt = h('textarea', { rows: '2', maxlength: '400', 'aria-label': `Problem ${k + 1} question` });
     prompt.value = p.prompt;
     prompt.addEventListener('input', () => (p.prompt = prompt.value));
-    const answer = h('input', { type: 'text', maxlength: '20', inputmode: 'decimal', placeholder: '12, -3, 4.5 or 3/4', 'aria-label': `Problem ${k + 1} answer` });
+    const answer = h('input', { type: 'text', maxlength: '60', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false', placeholder: '12, -3, 3/4 or 4x - 10', 'aria-label': `Problem ${k + 1} answer` });
     answer.value = p.answer;
     answer.addEventListener('input', () => (p.answer = answer.value));
     const skill = h(
@@ -992,10 +992,10 @@ function assignmentScreen(existing) {
       renderList();
       found.replaceChildren(
         ...[
-          h('p', { class: 'notice', text: r.problems.length ? `Found ${r.problems.length} ${r.problems.length === 1 ? 'problem' : 'problems'}. Check each question, answer and skill below. Ones with a note need a closer look.` : 'No problems with a single-number answer were found in that picture.' }),
+          h('p', { class: 'notice', text: r.problems.length ? `Found ${r.problems.length} ${r.problems.length === 1 ? 'problem' : 'problems'}. Check each question, answer and skill below. Ones with a note need a closer look.` : 'No problems with a number or expression answer were found in that picture.' }),
           r.note ? h('p', { class: 'muted', text: r.note }) : null,
           r.skipped.length
-            ? h('details', { open: !r.problems.length }, h('summary', { text: `${r.skipped.length} left out (the game can only check answers that are one number)` }), h('ul', {}, r.skipped.map((s) => h('li', { text: `${s.text}: ${s.reason}` }))))
+            ? h('details', { open: !r.problems.length }, h('summary', { text: `${r.skipped.length} left out (the game can check answers that are a number or an expression, like 4x - 10)` }), h('ul', {}, r.skipped.map((s) => h('li', { text: `${s.text}: ${s.reason}` }))))
             : null,
         ].filter(Boolean),
       );
@@ -1073,10 +1073,10 @@ function assignmentScreen(existing) {
             dropZone,
             cameraInput,
             pickInput,
-            h('p', { class: 'muted', text: 'Use a blank copy, with no student names or work on it. The picture is sent once to our AI provider to find the problems, and is not kept. Only problems with a single-number answer can be practiced.' }),
+            h('p', { class: 'muted', text: 'Use a blank copy, with no student names or work on it. The picture is sent once to our AI provider to find the problems, and is not kept. Problems whose answer is a number or an expression (like 4x - 10) can be practiced.' }),
             found,
           )
-        : h('p', { class: 'muted', text: 'Type each problem and its answer. Only problems with a single-number answer (like 12, -3, 4.5 or 3/4) can be practiced.' }),
+        : h('p', { class: 'muted', text: 'Type each problem and its answer. The answer can be a number (like 12, -3, 4.5 or 3/4) or an expression (like 4x - 10 or 8x^2 + 6x). Students get credit for any equal answer once it is simplified.' }),
     ),
     list,
     h('div', { class: 'row' }, h('button', { text: '+ Add a problem', onclick: () => { draft.problems.push(blank()); renderList(); } })),

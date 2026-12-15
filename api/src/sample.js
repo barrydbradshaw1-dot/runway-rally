@@ -67,6 +67,7 @@ export function wrongAnswer(task) {
   if (/^-?\d+(\.\d+)?$/.test(a)) tries.push(String(Number(a) + 1), String(Number(a) - 1), String(Number(a) * 2 + 1));
   const f = /^(-?\d+)\/(\d+)$/.exec(a);
   if (f) tries.push(`${Number(f[1]) + 1}/${f[2]}`, `${f[1]}/${Number(f[2]) + 1}`);
+  if (task.form === 'expr') tries.push(`${a} + 1`); // an expression answer, like 4x − 10, one off
   tries.push('99999', '12345');
   return tries.find((x) => !gradeAnswer(task, x).correct) || '99999';
 }
