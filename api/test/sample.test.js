@@ -277,10 +277,15 @@ test('the playtest tab keeps its sign-in in memory and presses only buttons a st
   assert.ok(app.includes("'data-key': k"), 'number pad keys');
   assert.ok(!/fetch\(|api\(/.test(bot), 'the bot only presses buttons; it calls nothing itself');
   assert.ok((await web('sw.js')).includes("'/playtest.js'"));
-  // the watcher can pause and change the speed both ways
-  for (const label of ["'Pause'", "'Resume'", "'Slower'", "'Faster'", "'Stop'"]) assert.ok(bot.includes(label), label);
-  // browsers keep the tab silent until a real click, so the bar has a Sound button and a real click wakes it
-  assert.ok(bot.includes('Turn on sound') && bot.includes('e.isTrusted') && bot.includes('sound.wake()'));
+  // the watcher can pause and change the speed both ways, with small check boxes and a small Stop
+  for (const label of ["box('Pause')", "box('Slow')", "box('Fast')", "box('Sound'", "'Stop'"]) assert.ok(bot.includes(label), label);
+  assert.ok(bot.includes("type: 'checkbox'"));
+  // the controls sit in a small corner box, not a banner across the top that covers the game
+  const css = await web('styles.css');
+  assert.ok(css.includes('.playtest-box') && !css.includes('.playtest-bar') && !/body\.playtest #app \{ padding-top/.test(css));
+  assert.ok(bot.includes("class: 'playtest-box'") && !bot.includes('playtest-bar'));
+  // browsers keep the tab silent until a real click, so there is a Sound check box and a real click wakes it
+  assert.ok(bot.includes('e.isTrusted') && bot.includes('sound.wake()'));
   assert.ok(app.includes('wake: () => sounds.wake()'));
   // a teacher's playtest keeps playing until Stop; only a visitor's takes a break
   assert.ok(!bot.includes('JOBS_TO_PLAY') && bot.includes('while (!stopped)') && bot.includes('visitor && jobsDone >= breakAt'));
