@@ -26,46 +26,57 @@ export function runPlaytest({ state, app, h, sample = true, className = null, so
   const plans = new Map(); // task id -> { steps, i }
   const reduceMotion = Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
-  // ---- the bar across the top ----
+  // ---- a small box in the bottom-left corner, so it never covers the game ----
   const caption = h('span', { class: 'pt-caption', 'aria-live': 'polite', text: 'Starting a job…' });
   const where = sample ? 'your sample class' : className ? `your class ${className}` : 'your class';
-  const pauseBtn = h('button', { class: 'pt-btn', type: 'button', text: 'Pause' });
-  const slowBtn = h('button', { class: 'pt-btn', type: 'button', text: 'Slower' });
-  const speedBtn = h('button', { class: 'pt-btn', type: 'button', text: 'Faster' });
-  const speedNow = h('span', { class: 'pt-speed', 'aria-live': 'polite', text: 'Normal speed' });
-  const stopBtn = h('button', { class: 'pt-btn', type: 'button', text: 'Stop' });
+  // each control is a small check box with its name beside it
+  const box = (name, cls = '') => {
+    const input = h('input', { type: 'checkbox' });
+    const label = h('label', { class: `pt-check ${cls}`.trim() }, input, h('span', { text: name }));
+    return { input, label };
+  };
+  const pauseBox = box('Pause');
+  const slowBox = box('Slow');
+  const fastBox = box('Fast');
   // Browsers keep a page silent until a person clicks or presses a key on it, and the bot's taps don't
-  // count. So the answer sounds start once the watcher presses Sound, or clicks anywhere on the page.
-  const soundBtn = h('button', { class: 'pt-btn pt-sound', type: 'button', text: '🔇 Turn on sound', hidden: !sound });
+  // count. So the answer sounds start once the watcher ticks Sound, or clicks anywhere on the page.
+  const soundBox = box('Sound', 'pt-sound');
+  soundBox.label.hidden = !sound;
   let heard = false; // has a real click woken the sound in this tab yet
   function soundLabel() {
-    const on = heard && sound?.isOn();
-    soundBtn.textContent = on ? '🔊 Sound on' : heard ? '🔇 Sound off' : '🔇 Turn on sound';
-    soundBtn.setAttribute('aria-pressed', String(Boolean(on)));
-    soundBtn.classList.toggle('pt-attn', !heard);
+    soundBox.input.checked = Boolean(heard && sound?.isOn());
+    soundBox.label.classList.toggle('pt-attn', !heard);
+    soundBox.label.title = heard ? '' : 'Tick to turn on sound';
   }
   soundLabel();
+  const stopBtn = h('button', { class: 'pt-btn', type: 'button', text: 'Stop' });
   const moreBtn = h('button', { class: 'pt-btn pt-more', type: 'button', text: 'Keep playing', hidden: true });
-  const bar = h(
-    'div',
-    { class: 'playtest-bar', role: 'region', 'aria-label': 'Playtest' },
-    h('div', { class: 'pt-top' }, h('strong', { text: '▶ Playtest' }), h('span', { class: 'pt-note', text: sample ? 'A made-up student is playing in your sample class. Nothing here counts for a real class.' : `A made-up student is playing in ${where}. It shows on that class's list, so delete it when you're done.` })),
-    h('div', { class: 'pt-row' }, caption, h('span', { class: 'pt-actions' }, soundBtn, moreBtn, pauseBtn, slowBtn, speedNow, speedBtn, stopBtn)),
-  );
+  const note = sample ? 'A made-up student is playing in your sample class. Nothing here counts for a real class.' : `A made-up student is playing in ${where}. It shows on that class's list, so delete it when you're done.`;
+  const controls = [pauseBox.label, slowBox.label, fastBox.label, stopBtn];
+  const body = h('div', { class: 'pt-body' }, caption, h('div', { class: 'pt-actions' }, soundBox.label, ...controls, moreBtn));
+  const hideBtn = h('button', { class: 'pt-hide', type: 'button', text: '–', title: 'Make this box smaller', 'aria-label': 'Make the playtest box smaller', 'aria-expanded': 'true' });
+  const title = h('strong', { class: 'pt-title', text: '▶ Playtest', title: note });
+  const bar = h('div', { class: 'playtest-box', role: 'region', 'aria-label': 'Playtest' }, h('div', { class: 'pt-head' }, title, hideBtn), body);
+  hideBtn.addEventListener('click', () => {
+    const small = !body.hidden;
+    body.hidden = small;
+    hideBtn.textContent = small ? '+' : '–';
+    hideBtn.setAttribute('aria-expanded', String(!small));
+    hideBtn.title = small ? 'Show the playtest controls' : 'Make this box smaller';
+  });
   document.body.classList.add('playtest');
   document.body.append(bar);
   if (sound) {
-    soundBtn.addEventListener('click', () => {
-      if (heard) sound.set(!sound.isOn());
-      else sound.set(true);
+    soundBox.input.addEventListener('change', () => {
+      sound.set(heard ? soundBox.input.checked : true);
       heard = true;
       sound.wake();
       soundLabel();
       if (sound.isOn()) sound.tick(); // a tick, so the watcher hears it worked
     });
-    // any real click or key on the page also counts, so sound starts even without the button
+    // any real click or key on the page also counts, so sound starts even without the check box
     const wakeOnce = (e) => {
-      if (e.target === soundBtn || soundBtn.contains(e.target)) return;
+      if (soundBox.label.contains(e.target)) return;
       if (!e.isTrusted) return; // the bot's own taps don't count with the browser either
       document.removeEventListener('pointerdown', wakeOnce, true);
       document.removeEventListener('keydown', wakeOnce, true);
@@ -77,23 +88,23 @@ export function runPlaytest({ state, app, h, sample = true, className = null, so
     document.addEventListener('pointerdown', wakeOnce, true);
     document.addEventListener('keydown', wakeOnce, true);
   }
-  pauseBtn.addEventListener('click', () => {
-    paused = !paused;
-    pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+  const PAUSED = 'Paused. You can look around, then untick Pause.';
+  pauseBox.input.addEventListener('change', () => {
+    paused = pauseBox.input.checked;
     if (paused) {
       const was = lastSaid;
-      say('Paused. You can look around, then press Resume.');
+      say(PAUSED);
       lastSaid = was;
     } else say(lastSaid);
   });
+  // Slow and Fast: tick one, or neither for normal speed
   function setSpeed(i) {
     speed = Math.max(0, Math.min(SPEEDS.length - 1, i));
-    speedNow.textContent = `${SPEEDS[speed].name} speed`;
-    slowBtn.disabled = speed === 0;
-    speedBtn.disabled = speed === SPEEDS.length - 1;
+    slowBox.input.checked = speed === 0;
+    fastBox.input.checked = speed === SPEEDS.length - 1;
   }
-  slowBtn.addEventListener('click', () => setSpeed(speed - 1));
-  speedBtn.addEventListener('click', () => setSpeed(speed + 1));
+  slowBox.input.addEventListener('change', () => setSpeed(slowBox.input.checked ? 0 : 1));
+  fastBox.input.addEventListener('change', () => setSpeed(fastBox.input.checked ? SPEEDS.length - 1 : 1));
   stopBtn.addEventListener('click', () => {
     const name = state.student?.nickname || 'The playtest student';
     finish(`Stopped after ${jobsDone} ${jobsDone === 1 ? 'job' : 'jobs'}. ${name} is in ${where} in the teacher console, with this progress. Press Keep playing to go on, or close this tab.`);
@@ -102,17 +113,14 @@ export function runPlaytest({ state, app, h, sample = true, className = null, so
     breakAt = jobsDone + VISITOR_JOBS;
     stopped = false;
     moreBtn.hidden = true;
-    for (const b of [pauseBtn, slowBtn, speedNow, speedBtn, stopBtn]) b.hidden = false;
+    for (const c of controls) c.hidden = false;
     say('Starting another job.');
     setTimeout(loop, 400); // lets the last round finish winding down first
   });
 
   // from the welcome page (/#demo=...): a visitor is watching, not a teacher
   const visitor = Boolean(globalThis.rrPublicDemo);
-  if (visitor) {
-    const note = bar.querySelector('.pt-note');
-    if (note) note.textContent = 'A made-up student is playing so you can see how it works. It is not in any real class.';
-  }
+  if (visitor) title.title = 'A made-up student is playing so you can see how it works. It is not in any real class.';
   const forVisitor = (text) => {
     if (!visitor) return text;
     if (text.startsWith('Stopped after')) return "Stopped. That's what students see. Press Keep playing to keep watching, or close this tab to go back to the welcome page.";
@@ -124,15 +132,15 @@ export function runPlaytest({ state, app, h, sample = true, className = null, so
   let breakAt = VISITOR_JOBS;
   function say(text) {
     lastSaid = text;
-    caption.textContent = paused ? 'Paused. You can look around, then press Resume.' : text;
+    caption.textContent = paused ? PAUSED : text;
   }
   function finish(text) {
     text = forVisitor(text);
     stopped = true;
     paused = false;
-    pauseBtn.textContent = 'Pause';
+    pauseBox.input.checked = false;
     say(text);
-    for (const b of [pauseBtn, slowBtn, speedNow, speedBtn, stopBtn]) b.hidden = true;
+    for (const c of controls) c.hidden = true;
     moreBtn.hidden = false;
   }
 

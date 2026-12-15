@@ -334,28 +334,35 @@ button.danger { background: var(--danger); color: #fff; }
 .world-card.world-build h3 { color: #b4500b; }
 .world-card.world-studio h3 { color: #6a4cff; }
 
-/* Run playtest: a teacher watches a made-up student play. A bar across the top explains each step,
-   and every tap the bot makes gets a ring so it is easy to follow. */
-body.playtest #app { padding-top: 112px; }
-.playtest-bar {
-  position: fixed; top: 0; left: 0; right: 0; z-index: 50;
-  background: #1f1a3a; color: #fff; padding: 10px 14px; box-shadow: 0 4px 16px #0003;
-  display: flex; flex-direction: column; gap: 6px; font-size: 15px;
+/* Run playtest: a teacher watches a made-up student play. A small box in the bottom-left corner says
+   what the bot is doing and holds the check boxes, so it never covers the game; "–" shrinks it to its title.
+   Every tap the bot makes gets a ring so it is easy to follow. */
+.playtest-box {
+  position: fixed; left: 10px; bottom: 10px; z-index: 50; max-width: min(250px, calc(100vw - 20px));
+  background: #fffffff0; color: var(--ink, #1f1a3a); border: 1px solid #c9c4f2; border-radius: 12px;
+  padding: 6px 9px; box-shadow: 0 2px 10px #0002; font-size: 12px; line-height: 1.3;
+  display: flex; flex-direction: column; gap: 4px;
 }
-.playtest-bar .pt-top { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
-.playtest-bar .pt-note { opacity: 0.8; font-size: 13px; }
-.playtest-bar .pt-row { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
-.playtest-bar .pt-caption { font-weight: 600; flex: 1 1 220px; }
-.playtest-bar .pt-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.playtest-bar .pt-btn {
-  background: #ffffff22; color: #fff; border: 1px solid #ffffff55; border-radius: 999px;
-  padding: 6px 12px; font: inherit; font-size: 14px; min-height: 0; cursor: pointer; box-shadow: none;
+.playtest-box .pt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.playtest-box .pt-title { font-size: 12px; cursor: help; }
+.playtest-box .pt-hide {
+  background: none; border: 1px solid #c9c4f2; border-radius: 6px; color: inherit; font: inherit;
+  width: 20px; height: 20px; min-height: 0; padding: 0; line-height: 1; cursor: pointer; box-shadow: none;
 }
-.playtest-bar .pt-btn:hover { background: #ffffff38; }
-.playtest-bar .pt-btn:disabled { opacity: 0.5; cursor: default; }
-.playtest-bar .pt-speed { align-self: center; font-size: 0.85em; min-width: 9ch; text-align: center; }
-.playtest-bar .pt-sound.pt-attn { background: var(--gold); color: #1f1a3a; border-color: var(--gold); }
-.playtest-bar .pt-more { background: var(--gold); color: #1f1a3a; border-color: var(--gold); }
+.playtest-box .pt-body { display: flex; flex-direction: column; gap: 4px; }
+.playtest-box .pt-body[hidden] { display: none; }
+.playtest-box .pt-caption { opacity: 0.85; }
+.playtest-box .pt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.playtest-box .pt-check { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; font-weight: 600; white-space: nowrap; }
+.playtest-box .pt-check input { width: 14px; height: 14px; margin: 0; min-height: 0; accent-color: var(--violet); cursor: pointer; }
+.playtest-box .pt-check[hidden] { display: none; }
+.playtest-box .pt-sound.pt-attn { background: var(--gold); border-radius: 6px; padding: 0 4px; }
+.playtest-box .pt-btn {
+  background: #f1efff; color: inherit; border: 1px solid #c9c4f2; border-radius: 999px;
+  padding: 1px 8px; font: inherit; font-weight: 600; min-height: 0; cursor: pointer; box-shadow: none;
+}
+.playtest-box .pt-btn[hidden] { display: none; }
+.playtest-box .pt-more { background: var(--gold); border-color: var(--gold); }
 .bot-tap { outline: 4px solid var(--gold) !important; outline-offset: 3px; transform: scale(0.96); transition: transform 0.15s; }
 @media (prefers-reduced-motion: reduce) { .bot-tap { transform: none; } }
 
