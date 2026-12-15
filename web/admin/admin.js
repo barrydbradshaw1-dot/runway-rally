@@ -870,26 +870,28 @@ function shrinkPhoto(file, max = 1600) {
   return new Promise((resolveP, reject) => {
     if (!file || (file.type && !file.type.startsWith('image/'))) return reject(new Error('That file is not a picture. Use a photo or a screenshot.'));
     if (file.size > PICTURE_MAX_BYTES) return reject(new Error('That picture is very large. Try a screenshot, or a photo from the camera.'));
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
-      const c = document.createElement('canvas');
-      c.width = Math.max(1, Math.round(img.naturalWidth * scale));
-      c.height = Math.max(1, Math.round(img.naturalHeight * scale));
-      const ctx = c.getContext('2d');
-      // Screenshots can have see-through parts, which turn black in a JPEG and hide dark text. Paint white first.
-      ctx.fillStyle = '#fff';
-      ctx.fillRect(0, 0, c.width, c.height);
-      ctx.drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(url);
-      resolveP(c.toDataURL('image/jpeg', 0.85));
+    // Read the file as a data: URL. A blob: URL would be blocked by the page's security policy
+    // (img-src allows only 'self' and data:), and every picture would fail to open.
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('That picture could not be opened here. Try a JPEG or PNG, or take a screenshot of it.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        const ctx = c.getContext('2d');
+        // Screenshots can have see-through parts, which turn black in a JPEG and hide dark text. Paint white first.
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        resolveP(c.toDataURL('image/jpeg', 0.85));
+      };
+      img.onerror = () => reject(new Error('That picture could not be opened here. Try a JPEG or PNG, or take a screenshot of it.'));
+      img.src = reader.result;
     };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error('That picture could not be opened here. Try a JPEG or PNG, or take a screenshot of it.'));
-    };
-    img.src = url;
+    reader.readAsDataURL(file);
   });
 }
 
